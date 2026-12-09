@@ -1,0 +1,3 @@
+Question,Option A,Option B,Option C,Option D,Correct Answer,Marks,Topic,Explanation
+"Which algorithm finds shortest paths in a graph with non-negative edge weights?","Dijkstra Algorithm","K-Means Clustering","Bubble Sort","Naive Bayes",A,1,Algorithms,"Dijkstra algorithm greedily relaxes shortest-path estimates."
+"Which HTTP status code indicates Unauthorized access?","200","301","401","500",C,1,Web Security,"401 Unauthorized indicates missing or invalid authentication."
