@@ -1,0 +1,21 @@
+# Dependencies & build outputs
+node_modules
+dist
+dist-ssr
+*.local
+
+# Environment & credentials (NEVER commit secrets)
+.env
+.env.local
+.env.*.local
+*.secrets.env
+.secrets
+
+# Supabase CLI temporary artifacts
+.supabase
+supabase/.temp
+
+# Editor & OS files
+.DS_Store
+Thumbs.db
+*.log

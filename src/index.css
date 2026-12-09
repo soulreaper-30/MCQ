@@ -1,0 +1,142 @@
+@import "tailwindcss";
+
+@theme {
+  --color-warm-ivory: #F3ECE9;
+  --color-crisp-card: #FAF7F5;
+  --color-surface-dim: #E8E1DE;
+  --color-surface-tint: #F6EFEC;
+  --color-deep-teal: #234E4B;
+  --color-on-deep-teal: #FAF7F5;
+  --color-deep-teal-muted: #3B6662;
+  --color-deep-teal-border: #C0C8C6;
+  --color-deep-teal-subtle: #DCE4E2;
+  --color-deep-teal-container: #BEEBE7;
+  --color-on-deep-teal-container: #063734;
+  --color-coral-orange: #EC6745;
+  --color-coral-orange-ink: #DE6141;
+  --color-on-coral-orange: #1E1B1A;
+  --color-coral-glow: #FFDBD2;
+  --color-coral-tint: #FFEDE9;
+  --color-success: #1D6A51;
+  --color-on-success: #FFFFFF;
+  --color-success-container: #A7F2D2;
+  --color-on-success-container: #002116;
+  --color-error: #B91C1C;
+  --color-on-error: #FFFFFF;
+  --color-error-container: #FFDAD6;
+  --color-on-error-container: #410002;
+  --color-scrim: #00201E;
+
+  --font-display: "Crimson Pro", Georgia, serif;
+  --font-headline: "Crimson Pro", Georgia, serif;
+  --font-title: "Recursive", system-ui, sans-serif;
+  --font-body: "Recursive", system-ui, sans-serif;
+  --font-label: "Recursive", system-ui, sans-serif;
+  --font-mono: "Source Code Pro", ui-monospace, monospace;
+}
+
+.material-symbols-outlined {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  line-height: 1 !important;
+  box-sizing: content-box;
+  overflow: hidden;
+  white-space: nowrap;
+  direction: ltr;
+  vertical-align: middle;
+}
+
+.exam-no-select,
+.exam-no-select * {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Typography utility aliases matching reference scale */
+.text-display-lg {
+  font-size: 52px;
+  line-height: 58px;
+  letter-spacing: -0.75px;
+  font-weight: 600;
+}
+.text-display-lg-mobile {
+  font-size: 32px;
+  line-height: 38px;
+  letter-spacing: -0.5px;
+  font-weight: 600;
+}
+.text-headline-lg {
+  font-size: 36px;
+  line-height: 42px;
+  letter-spacing: -0.5px;
+  font-weight: 600;
+}
+.text-headline-lg-mobile {
+  font-size: 28px;
+  line-height: 34px;
+  letter-spacing: -0.25px;
+  font-weight: 600;
+}
+.text-headline-md {
+  font-size: 28px;
+  line-height: 34px;
+  letter-spacing: -0.25px;
+  font-weight: 600;
+}
+.text-title-lg {
+  font-size: 20px;
+  line-height: 28px;
+  letter-spacing: -0.15px;
+  font-weight: 600;
+}
+.text-title-md {
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+.text-body-lg {
+  font-size: 16px;
+  line-height: 26px;
+  font-weight: 400;
+}
+.text-body-md {
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 400;
+}
+.text-label-lg {
+  font-size: 14px;
+  line-height: 20px;
+  letter-spacing: 0.1px;
+  font-weight: 600;
+}
+.text-label-md {
+  font-size: 12px;
+  line-height: 16px;
+  letter-spacing: 0.25px;
+  font-weight: 600;
+}
+.text-label-sm {
+  font-size: 11px;
+  line-height: 14px;
+  letter-spacing: 0.35px;
+  font-weight: 600;
+}
+.text-mono-lg {
+  font-size: 20px;
+  line-height: 24px;
+  font-weight: 600;
+}
+.text-mono-md {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+}
+.text-mono-sm {
+  font-size: 12px;
+  line-height: 16px;
+  letter-spacing: 0.1px;
+  font-weight: 500;
+}

@@ -1,0 +1,9 @@
+export const TOTAL_TIME_SECONDS = 600;
+export const PER_QUESTION_SECONDS = 60;
+export const TOTAL_QUESTIONS_COUNT = 10;
+export const DEFAULT_MAX_ROSTER_SIZE = 92;
+export const ASSESSMENT_ID = '11111111-1111-4111-8111-111111111101';
+export const ASSESSMENT_TITLE = 'Machine Learning Foundations Assessment';
+export const COURSE_CODE = 'ML101 · Timed Academic Assessment';
+export const UNIVERSITY_LABEL = 'Hindustan University · Academic Assessment';
+export const STUDENT_EMAIL_DOMAIN = 'student.hindustanuniv.ac.in';
