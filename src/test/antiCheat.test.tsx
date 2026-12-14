@@ -52,19 +52,31 @@ describe('Security & Anti-Cheating Monitor', () => {
     expect(onTerminated).toHaveBeenCalledTimes(1);
   });
 
-  it('logs FOCUS_LOST without terminating on simple window blur alone', () => {
+  it('warns for first 3 window blurs and terminates when focus is lost more than 3 times', () => {
+    vi.useFakeTimers();
     const onTerminated = vi.fn();
     const onWarning = vi.fn();
     render(<SecurityHarness onTerminated={onTerminated} onWarning={onWarning} />);
+
+    // 1st, 2nd, 3rd blur -> warn only
+    for (let i = 1; i <= 3; i++) {
+      vi.advanceTimersByTime(3500);
+      fireEvent(window, new Event('blur'));
+      expect(onTerminated).not.toHaveBeenCalled();
+    }
+    expect(onWarning).toHaveBeenCalledTimes(3);
+
+    // 4th blur (> 3) -> immediate termination
+    vi.advanceTimersByTime(3500);
     fireEvent(window, new Event('blur'));
-    expect(onTerminated).not.toHaveBeenCalled();
-    expect(onWarning).toHaveBeenCalled();
-    expect(supabaseLib.invokeEdgeFunction).toHaveBeenCalledWith(
+    expect(onTerminated).toHaveBeenCalledTimes(1);
+    expect(supabaseLib.invokeEdgeFunction).toHaveBeenLastCalledWith(
       'student-security-event',
       expect.objectContaining({
-        body: expect.objectContaining({ eventType: 'FOCUS_LOST', terminate: false }),
+        body: expect.objectContaining({ eventType: 'FOCUS_LOST', terminate: true }),
       }),
     );
+    vi.useRealTimers();
   });
 
   it('allows default copy behavior while detecting and terminating on copy and cut events', () => {

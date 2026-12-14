@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { format } from 'date-fns';
-import { Search, RotateCcw } from 'lucide-react';
+import { Search, RotateCcw, Trash2 } from 'lucide-react';
 import { supabase } from '../../../lib/supabase';
 import { ConfirmDialog } from '../../common/ConfirmDialog';
 import type {
@@ -24,6 +24,7 @@ export function StudentManagementModule({
 }: StudentManagementProps) {
   const [search, setSearch] = useState('');
   const [resetTarget, setResetTarget] = useState<ExaminationRegistration | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ExaminationRegistration | null>(null);
   const resetReason = 'Genuine device/network interruption verified by administrator';
   const [processing, setProcessing] = useState(false);
 
@@ -51,6 +52,21 @@ export function StudentManagementModule({
       });
       if (error) throw error;
       setResetTarget(null);
+      await onRefresh();
+    } finally {
+      setProcessing(false);
+    }
+  };
+
+  const handleDeleteRegistration = async () => {
+    if (!deleteTarget) return;
+    setProcessing(true);
+    try {
+      const { error } = await supabase.rpc('admin_delete_registration', {
+        p_registration_id: deleteTarget.id,
+      });
+      if (error) throw error;
+      setDeleteTarget(null);
       await onRefresh();
     } finally {
       setProcessing(false);
@@ -127,13 +143,22 @@ export function StudentManagementModule({
                       {format(new Date(reg.registered_at), 'MMM d, HH:mm')}
                     </td>
                     <td className="px-4 py-3 text-right">
-                      <button
-                        type="button"
-                        onClick={() => setResetTarget(reg)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-[#DADCE0] px-2.5 py-1.5 text-xs font-medium text-[#3C4043] hover:bg-gray-100"
-                      >
-                        <RotateCcw className="h-3.5 w-3.5" /> Reset Eligibility
-                      </button>
+                      <div className="inline-flex flex-wrap justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setResetTarget(reg)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-[#DADCE0] px-2.5 py-1.5 text-xs font-medium text-[#3C4043] hover:bg-gray-100"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" /> Reset Eligibility
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTarget(reg)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" /> Delete
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -154,6 +179,19 @@ export function StudentManagementModule({
         isLoading={processing}
         onConfirm={handleResetEligibility}
         onCancel={() => setResetTarget(null)}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete Registration Request?"
+        description={`This permanently deletes the registration request for ${deleteTarget?.student_name ?? ''} (${
+          deleteTarget?.registration_number ?? ''
+        }) and any associated attempt records for this examination.`}
+        confirmLabel="Delete Request"
+        variant="danger"
+        isLoading={processing}
+        onConfirm={handleDeleteRegistration}
+        onCancel={() => setDeleteTarget(null)}
       />
     </div>
   );

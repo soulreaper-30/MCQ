@@ -103,6 +103,8 @@ Deno.serve(async (req) => {
         }
       } else if (ev.eventType === 'RESTRICTED_SHORTCUT') {
         outcome = 'BLOCKED';
+      } else if (ev.eventType === 'FOCUS_LOST') {
+        outcome = 'WARNED';
       }
 
       if (ev.terminate) {
@@ -126,6 +128,21 @@ Deno.serve(async (req) => {
 
     if (eventRows.length > 0) {
       await supabase.from('security_events').insert(eventRows);
+    }
+
+    let focusLostCount: number | null = null;
+    if (eventRows.some((r) => r.event_type === 'FOCUS_LOST')) {
+      const { count } = await supabase
+        .from('security_events')
+        .select('id', { count: 'exact', head: true })
+        .eq('attempt_id', attempt.id)
+        .eq('event_type', 'FOCUS_LOST');
+      focusLostCount = count ?? 0;
+
+      if (focusLostCount > 3) {
+        shouldTerminate = true;
+        terminationReason = 'Examination security violation (window focus lost more than 3 times).';
+      }
     }
 
     // Idempotent termination check: only terminate if still IN_PROGRESS
@@ -169,7 +186,7 @@ Deno.serve(async (req) => {
           registrationId: attempt.registration_id,
           attemptStatus: 'TERMINATED',
           terminationReason,
-          zeroScoreOnTermination: settings?.zero_score_on_termination ?? true,
+          zeroScoreOnTermination: true,
         });
       }
 
@@ -177,6 +194,7 @@ Deno.serve(async (req) => {
         terminated: true,
         alreadyTerminated: false,
         terminationReason,
+        focusLostCount,
         serverTimestamp,
       });
     }
@@ -184,6 +202,7 @@ Deno.serve(async (req) => {
     return jsonResponse({
       terminated: false,
       loggedCount: eventRows.length,
+      focusLostCount,
       serverTimestamp,
     });
   } catch (err) {

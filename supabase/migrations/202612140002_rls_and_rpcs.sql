@@ -507,6 +507,46 @@ CREATE TRIGGER trg_questions_count_sync
   AFTER INSERT OR DELETE ON public.questions
   FOR EACH ROW EXECUTE FUNCTION public.sync_exam_question_count();
 
+CREATE OR REPLACE FUNCTION public.admin_delete_registration(p_registration_id UUID)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_reg RECORD;
+BEGIN
+  IF NOT public.is_active_admin() THEN
+    RAISE EXCEPTION 'Unauthorized: Active administrator role required';
+  END IF;
+
+  SELECT * INTO v_reg
+  FROM public.examination_registrations
+  WHERE id = p_registration_id
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Registration not found';
+  END IF;
+
+  INSERT INTO public.admin_audit_logs (admin_user_id, action, target_type, target_id, examination_id, details)
+  VALUES (
+    auth.uid(),
+    'DELETE_REGISTRATION',
+    'examination_registration',
+    p_registration_id::text,
+    v_reg.examination_id,
+    jsonb_build_object(
+      'registration_number', v_reg.registration_number,
+      'student_name', v_reg.student_name,
+      'admission_status', v_reg.admission_status
+    )
+  );
+
+  DELETE FROM public.examination_registrations WHERE id = p_registration_id;
+END;
+$$;
+
 -- 6. Grants
 GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
 GRANT ALL ON ALL TABLES IN SCHEMA public TO authenticated, service_role;
@@ -521,6 +561,7 @@ GRANT EXECUTE ON FUNCTION public.admin_revoke_admission(UUID) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_close_admission(UUID) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_reset_attempt(UUID, TEXT) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_adjust_marks(UUID, NUMERIC, TEXT) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_delete_registration(UUID) TO authenticated;
 
 -- 7. Enable Realtime on live monitoring tables
 ALTER PUBLICATION supabase_realtime ADD TABLE public.examination_registrations;

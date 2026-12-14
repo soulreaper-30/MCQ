@@ -10,8 +10,10 @@ import {
   Smartphone,
   CheckCircle2,
   AlertCircle,
+  Trash2,
 } from 'lucide-react';
 import { supabase } from '../../../lib/supabase';
+import { ConfirmDialog } from '../../common/ConfirmDialog';
 import type {
   AdmissionStatus,
   ExaminationAttempt,
@@ -58,6 +60,7 @@ export function AdmissionControlModule({
   const [statusFilter, setStatusFilter] = useState<'ALL' | AdmissionStatus>('ALL');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<ExaminationRegistration | null>(null);
   const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   if (!selectedExam) {
@@ -164,6 +167,29 @@ export function AdmissionControlModule({
       setBanner({ type: 'error', text: getErrorMessage(err, 'Failed to close admission') });
     } finally {
       setBulkBusy(false);
+    }
+  };
+
+  const handleDeleteRegistration = async () => {
+    if (!deleteTarget) return;
+    setBusyId(deleteTarget.id);
+    setBanner(null);
+    try {
+      const { error } = await supabase.rpc('admin_delete_registration', {
+        p_registration_id: deleteTarget.id,
+      });
+      if (error) throw error;
+      await notifyWaitingRoomChannel(deleteTarget.id, selectedExam.id, 'REVOKED');
+      setBanner({
+        type: 'success',
+        text: `Deleted registration request for ${deleteTarget.student_name} (${deleteTarget.registration_number}).`,
+      });
+      setDeleteTarget(null);
+      await onRefresh();
+    } catch (err) {
+      setBanner({ type: 'error', text: getErrorMessage(err, 'Failed to delete registration request') });
+    } finally {
+      setBusyId(null);
     }
   };
 
@@ -335,6 +361,14 @@ export function AdmissionControlModule({
                         {hasAttempt && (
                           <span className="text-xs font-medium text-[#5F6368] px-2 py-1">Exam Started</span>
                         )}
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => setDeleteTarget(reg)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" /> Delete
+                        </button>
                       </div>
                     </td>
                   </tr>
@@ -344,6 +378,19 @@ export function AdmissionControlModule({
           </tbody>
         </table>
       </div>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete Registration Request?"
+        description={`This permanently deletes the registration request for ${deleteTarget?.student_name ?? ''} (${
+          deleteTarget?.registration_number ?? ''
+        }) along with any associated attempt/result records for this examination. The student will be able to submit a new registration request afterward.`}
+        confirmLabel="Delete Request"
+        variant="danger"
+        isLoading={Boolean(deleteTarget && busyId === deleteTarget.id)}
+        onConfirm={handleDeleteRegistration}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   );
 }

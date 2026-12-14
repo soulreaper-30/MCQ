@@ -38,6 +38,7 @@ export function useExamSecurityMonitor({
 }: SecurityMonitorOptions) {
   const terminatedLockRef = useRef(false);
   const lastBlurAtRef = useRef(0);
+  const focusLostCountRef = useRef(0);
   const currentQuestionRef = useRef<string | null>(currentQuestionId);
   currentQuestionRef.current = currentQuestionId;
 
@@ -73,10 +74,24 @@ export function useExamSecurityMonitor({
         terminationReason: params.terminationReason,
       };
 
-      const { error } = await invokeEdgeFunction('student-security-event', {
+      const { data, error } = await invokeEdgeFunction<{
+        terminated?: boolean;
+        terminationReason?: string;
+        focusLostCount?: number | null;
+      }>('student-security-event', {
         headers: { 'x-exam-session': sessionToken },
         body: payload,
       });
+
+      if (typeof data?.focusLostCount === 'number') {
+        focusLostCountRef.current = Math.max(focusLostCountRef.current, data.focusLostCount);
+      }
+
+      if (data?.terminated && !terminatedLockRef.current) {
+        terminatedLockRef.current = true;
+        onTerminated(data.terminationReason || 'Examination security violation.');
+        return;
+      }
 
       if (error && error.status === 0) {
         // Offline: preserve security evidence locally and reconcile upon reconnection
@@ -195,17 +210,32 @@ export function useExamSecurityMonitor({
       }
     };
 
-    // Non-terminating window focus-loss logging (helps surface OS overlays / sheet interactions)
+    // Focus-loss monitoring: >3 focus losses triggers termination with zero marks
     const handleWindowBlur = () => {
       if (document.visibilityState === 'hidden') return;
       const now = Date.now();
       if (now - lastBlurAtRef.current < 3000) return;
       lastBlurAtRef.current = now;
-      onWarning('Focus left the examination window. This activity has been logged.');
+      focusLostCountRef.current += 1;
+      const count = focusLostCountRef.current;
+
+      if (count > 3) {
+        void dispatchSecurityEvent({
+          eventType: 'FOCUS_LOST',
+          terminate: true,
+          terminationReason: 'Examination security violation (window focus lost more than 3 times).',
+          metadata: { reason: 'window_blur', count },
+        });
+        return;
+      }
+
+      onWarning(
+        `Focus left the examination window (${count}/3). Exceeding 3 times will terminate your exam with zero marks.`,
+      );
       void dispatchSecurityEvent({
         eventType: 'FOCUS_LOST',
         terminate: false,
-        metadata: { reason: 'window_blur' },
+        metadata: { reason: 'window_blur', count },
       });
     };
 

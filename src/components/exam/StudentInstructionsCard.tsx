@@ -68,7 +68,11 @@ export function StudentInstructionsCard({
             </li>
             <li>
               <strong>Copy and cut activities</strong> on examination content are detected and trigger immediate
-              termination.
+              termination (zero marks).
+            </li>
+            <li>
+              <strong>Leaving window focus more than 3 times</strong> automatically terminates your attempt with zero
+              marks.
             </li>
             {exam.settings.fullscreen_mode && (
               <li>
