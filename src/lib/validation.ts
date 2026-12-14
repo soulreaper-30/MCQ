@@ -25,8 +25,9 @@ export const examFormSchema = z.object({
   is_available: z.boolean().default(true),
   randomize_questions: z.boolean().default(false),
   randomize_options: z.boolean().default(false),
-  presentation_mode: z.enum(['continuous', 'section']).default('continuous'),
+  presentation_mode: z.enum(['continuous', 'section', 'single_question']).default('single_question'),
   require_email: z.boolean().default(true),
+  allowed_email_domains: z.string().max(500).default(''),
   require_access_code: z.boolean().default(false),
   registration_number_pattern: z.string().min(1).default('^[A-Za-z0-9/_-]{3,32}$'),
   publish_results_immediately: z.boolean().default(false),
@@ -66,10 +67,51 @@ export const questionFormSchema = z.object({
 
 export type QuestionFormValues = z.infer<typeof questionFormSchema>;
 
+const FREE_EMAIL_DOMAINS = new Set([
+  'gmail.com',
+  'googlemail.com',
+  'yahoo.com',
+  'yahoo.co.in',
+  'yahoo.in',
+  'hotmail.com',
+  'outlook.com',
+  'live.com',
+  'msn.com',
+  'icloud.com',
+  'me.com',
+  'mac.com',
+  'aol.com',
+  'proton.me',
+  'protonmail.com',
+  'zoho.com',
+  'ymail.com',
+  'rediffmail.com',
+  'gmx.com',
+  'mail.com',
+]);
+
+export function isValidCollegeEmail(email: string, allowedDomainsCsv?: string): boolean {
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return false;
+  const domain = email.split('@')[1]?.toLowerCase() ?? '';
+  if (!domain) return false;
+
+  const allowed = (allowedDomainsCsv ?? '')
+    .split(',')
+    .map((d) => d.trim().toLowerCase().replace(/^@/, ''))
+    .filter(Boolean);
+
+  if (allowed.length > 0) {
+    return allowed.some((d) => domain === d || domain.endsWith(`.${d}`));
+  }
+
+  return !FREE_EMAIL_DOMAINS.has(domain);
+}
+
 export function buildStudentVerificationSchema(options: {
   requireEmail: boolean;
   requireAccessCode: boolean;
   registrationNumberPattern: string;
+  allowedEmailDomains?: string;
 }) {
   let regRegex: RegExp;
   try {
@@ -88,7 +130,14 @@ export function buildStudentVerificationSchema(options: {
         message: 'Registration number format is invalid (check letters, digits, or length)',
       }),
     email: options.requireEmail
-      ? z.string().trim().email('A valid email address is required')
+      ? z
+          .string()
+          .trim()
+          .email('A valid college email address is required')
+          .refine((val) => isValidCollegeEmail(val, options.allowedEmailDomains), {
+            message:
+              'Please enter your official college email address (personal emails like Gmail/Yahoo are not allowed)',
+          })
       : z.string().trim().email('Enter a valid email').or(z.literal('')).optional(),
     accessCode: options.requireAccessCode
       ? z.string().trim().min(1, 'Examination access code is required')

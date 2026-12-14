@@ -86,6 +86,7 @@ export function StudentExamRunner({
   const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
   const [activeQuestionId, setActiveQuestionId] = useState<string | null>(questions[0]?.id ?? null);
   const [currentSectionIdx, setCurrentSectionIdx] = useState(0);
+  const [currentQuestionIdx, setCurrentQuestionIdx] = useState(0);
   const [warningBanner, setWarningBanner] = useState<string | null>(null);
   const [validationMissingIds, setValidationMissingIds] = useState<Set<string>>(new Set());
   const [confirmSubmitOpen, setConfirmSubmitOpen] = useState(false);
@@ -207,7 +208,14 @@ export function StudentExamRunner({
           const missing = new Set(error.extra.missingQuestionIds as string[]);
           setValidationMissingIds(missing);
           const firstMissingId = (error.extra.missingQuestionIds as string[])[0];
-          document.getElementById(`question-card-${firstMissingId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          const firstMissingIdx = questions.findIndex((q) => q.id === firstMissingId);
+          if (firstMissingIdx >= 0) {
+            setCurrentQuestionIdx(firstMissingIdx);
+            setActiveQuestionId(firstMissingId);
+          }
+          setTimeout(() => {
+            document.getElementById(`question-card-${firstMissingId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }, 60);
           return;
         }
         setWarningBanner(error.message);
@@ -291,7 +299,14 @@ export function StudentExamRunner({
     if (missing.length > 0) {
       setValidationMissingIds(new Set(missing));
       setWarningBanner(`Please answer all required questions (${missing.length} remaining).`);
-      document.getElementById(`question-card-${missing[0]}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const firstMissingIdx = questions.findIndex((q) => q.id === missing[0]);
+      if (firstMissingIdx >= 0) {
+        setCurrentQuestionIdx(firstMissingIdx);
+        setActiveQuestionId(missing[0]);
+      }
+      setTimeout(() => {
+        document.getElementById(`question-card-${missing[0]}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 60);
       return;
     }
 
@@ -301,8 +316,34 @@ export function StudentExamRunner({
   const answeredCount = questions.filter((q) => Boolean(answers[q.id])).length;
   const progressPct = questions.length > 0 ? Math.round((answeredCount / questions.length) * 100) : 0;
 
+  const isSingleQuestionMode = exam.settings.presentation_mode === 'single_question';
   const isSectionMode = exam.settings.presentation_mode === 'section';
-  const visibleGroups = isSectionMode ? [sectionGroups[currentSectionIdx]].filter(Boolean) : sectionGroups;
+  const currentSingleQuestion = questions[currentQuestionIdx] ?? null;
+  const currentSingleSection = currentSingleQuestion?.section_id
+    ? sections.find((s) => s.id === currentSingleQuestion.section_id) ?? null
+    : null;
+
+  const visibleGroups = isSingleQuestionMode
+    ? currentSingleQuestion
+      ? [
+          {
+            id: currentSingleSection?.id ?? 'single',
+            title: currentSingleSection?.title ?? '',
+            description: currentSingleSection?.description ?? '',
+            questions: [currentSingleQuestion],
+          },
+        ]
+      : []
+    : isSectionMode
+    ? [sectionGroups[currentSectionIdx]].filter(Boolean)
+    : sectionGroups;
+
+  const goToQuestion = (idx: number) => {
+    const clamped = Math.max(0, Math.min(questions.length - 1, idx));
+    setCurrentQuestionIdx(clamped);
+    setActiveQuestionId(questions[clamped]?.id ?? null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   const renderSavePill = () => {
     if (!isOnline || saveStatus === 'offline') {
@@ -419,9 +460,42 @@ export function StudentExamRunner({
 
       {/* Title Card */}
       <div className="fg-form-card fg-form-header-accent p-5 sm:p-6">
-        <h1 className="text-xl sm:text-2xl font-normal text-[#202124]">{exam.title}</h1>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h1 className="text-xl sm:text-2xl font-normal text-[#202124]">{exam.title}</h1>
+          {isSingleQuestionMode && questions.length > 0 && (
+            <span className="rounded-full bg-[#F0EBF8] px-3 py-1 text-xs font-semibold text-[#673AB7]">
+              Question {currentQuestionIdx + 1} of {questions.length}
+            </span>
+          )}
+        </div>
         {exam.description && <p className="mt-1.5 text-sm text-[#5F6368]">{exam.description}</p>}
         <p className="mt-2 text-xs text-red-600">* Indicates required question</p>
+
+        {isSingleQuestionMode && questions.length > 1 && (
+          <div className="mt-3 pt-3 border-t border-[#DADCE0] flex flex-wrap gap-1.5">
+            {questions.map((q, idx) => {
+              const isCurrent = idx === currentQuestionIdx;
+              const isAnswered = Boolean(answers[q.id]);
+              return (
+                <button
+                  key={q.id}
+                  type="button"
+                  onClick={() => goToQuestion(idx)}
+                  className={`h-8 min-w-[32px] px-2 rounded-md text-xs font-semibold border transition-colors ${
+                    isCurrent
+                      ? 'border-[#673AB7] bg-[#673AB7] text-white'
+                      : isAnswered
+                      ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                      : 'border-[#DADCE0] bg-white text-[#5F6368] hover:bg-gray-50'
+                  }`}
+                  aria-label={`Go to question ${idx + 1}`}
+                >
+                  {idx + 1}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Sections & Question Cards */}
@@ -510,7 +584,15 @@ export function StudentExamRunner({
 
       {/* Navigation / Submit Footer */}
       <div className="fg-safe-bottom flex flex-wrap items-center justify-between gap-3 pt-2">
-        {isSectionMode && currentSectionIdx > 0 ? (
+        {isSingleQuestionMode && currentQuestionIdx > 0 ? (
+          <button
+            type="button"
+            onClick={() => goToQuestion(currentQuestionIdx - 1)}
+            className="fg-touch-target inline-flex items-center gap-1.5 rounded-md border border-[#DADCE0] bg-white px-5 py-2.5 text-sm font-medium text-[#673AB7] hover:bg-gray-50"
+          >
+            <ChevronLeft className="h-4 w-4" /> Previous
+          </button>
+        ) : isSectionMode && currentSectionIdx > 0 ? (
           <button
             type="button"
             onClick={() => {
@@ -525,7 +607,15 @@ export function StudentExamRunner({
           <div />
         )}
 
-        {isSectionMode && currentSectionIdx < sectionGroups.length - 1 ? (
+        {isSingleQuestionMode && currentQuestionIdx < questions.length - 1 ? (
+          <button
+            type="button"
+            onClick={() => goToQuestion(currentQuestionIdx + 1)}
+            className="fg-touch-target inline-flex items-center gap-1.5 rounded-md bg-[#673AB7] px-6 py-2.5 text-sm font-semibold text-white hover:bg-[#512DA8] shadow-xs"
+          >
+            Next Question <ChevronRight className="h-4 w-4" />
+          </button>
+        ) : isSectionMode && currentSectionIdx < sectionGroups.length - 1 ? (
           <button
             type="button"
             onClick={() => {

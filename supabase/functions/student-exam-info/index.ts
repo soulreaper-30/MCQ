@@ -45,7 +45,7 @@ Deno.serve(async (req) => {
     const { data: settings } = await supabase
       .from('examination_settings')
       .select(`
-        presentation_mode, require_email, require_access_code,
+        presentation_mode, require_email, allowed_email_domains, require_access_code,
         registration_number_pattern, publish_results_immediately, results_published,
         fullscreen_mode, fullscreen_policy, paste_policy, zero_score_on_termination
       `)
@@ -56,8 +56,9 @@ Deno.serve(async (req) => {
       examination: {
         ...exam,
         settings: settings ?? {
-          presentation_mode: 'continuous',
+          presentation_mode: 'single_question',
           require_email: true,
+          allowed_email_domains: '',
           require_access_code: false,
           registration_number_pattern: '^[A-Za-z0-9/_-]{3,32}$',
           publish_results_immediately: false,

@@ -38,6 +38,14 @@ describe('Validation Schemas', () => {
       accessCode: 'CS2026',
     });
     expect(badReg.success).toBe(false);
+
+    const personalEmail = schema.safeParse({
+      fullName: 'Aarav Sharma',
+      registrationNumber: '24cs001',
+      email: 'aarav@gmail.com',
+      accessCode: 'CS2026',
+    });
+    expect(personalEmail.success).toBe(false);
   });
 
   it('requires at least one correct option in questionFormSchema', () => {

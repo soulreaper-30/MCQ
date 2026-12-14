@@ -65,8 +65,9 @@ export function ExamManagementModule({
   const [isAvailable, setIsAvailable] = useState(true);
   const [randomizeQuestions, setRandomizeQuestions] = useState(false);
   const [randomizeOptions, setRandomizeOptions] = useState(false);
-  const [presentationMode, setPresentationMode] = useState<'continuous' | 'section'>('continuous');
+  const [presentationMode, setPresentationMode] = useState<'continuous' | 'section' | 'single_question'>('single_question');
   const [requireEmail, setRequireEmail] = useState(true);
+  const [allowedEmailDomains, setAllowedEmailDomains] = useState('');
   const [requireAccessCode, setRequireAccessCode] = useState(false);
   const [regPattern, setRegPattern] = useState('^[A-Za-z0-9/_-]{3,32}$');
   const [publishImmediately, setPublishImmediately] = useState(false);
@@ -98,8 +99,9 @@ export function ExamManagementModule({
     setIsAvailable(true);
     setRandomizeQuestions(false);
     setRandomizeOptions(false);
-    setPresentationMode('continuous');
+    setPresentationMode('single_question');
     setRequireEmail(true);
+    setAllowedEmailDomains('');
     setRequireAccessCode(false);
     setRegPattern('^[A-Za-z0-9/_-]{3,32}$');
     setPublishImmediately(false);
@@ -133,8 +135,9 @@ export function ExamManagementModule({
     setIsAvailable(exam.is_available);
     setRandomizeQuestions(s?.randomize_questions ?? false);
     setRandomizeOptions(s?.randomize_options ?? false);
-    setPresentationMode(s?.presentation_mode ?? 'continuous');
+    setPresentationMode(s?.presentation_mode ?? 'single_question');
     setRequireEmail(s?.require_email ?? true);
+    setAllowedEmailDomains(s?.allowed_email_domains ?? '');
     setRequireAccessCode(s?.require_access_code ?? false);
     setRegPattern(s?.registration_number_pattern ?? '^[A-Za-z0-9/_-]{3,32}$');
     setPublishImmediately(s?.publish_results_immediately ?? false);
@@ -169,6 +172,7 @@ export function ExamManagementModule({
       randomize_options: randomizeOptions,
       presentation_mode: presentationMode,
       require_email: requireEmail,
+      allowed_email_domains: allowedEmailDomains,
       require_access_code: requireAccessCode,
       registration_number_pattern: regPattern,
       publish_results_immediately: publishImmediately,
@@ -233,6 +237,7 @@ export function ExamManagementModule({
         randomize_options: v.randomize_options,
         presentation_mode: v.presentation_mode,
         require_email: v.require_email,
+        allowed_email_domains: v.allowed_email_domains,
         require_access_code: v.require_access_code,
         registration_number_pattern: v.registration_number_pattern,
         publish_results_immediately: v.publish_results_immediately,
@@ -464,12 +469,26 @@ export function ExamManagementModule({
               <label className="block text-sm font-medium text-[#3C4043] mb-1">Presentation Mode</label>
               <select
                 value={presentationMode}
-                onChange={(e) => setPresentationMode(e.target.value as 'continuous' | 'section')}
+                onChange={(e) => setPresentationMode(e.target.value as 'continuous' | 'section' | 'single_question')}
                 className="fg-touch-target w-full rounded-lg border border-[#DADCE0] px-3 py-2 text-sm bg-white"
               >
-                <option value="continuous">Continuous Google Forms Layout (Default)</option>
+                <option value="single_question">One Question Per Page (Default)</option>
+                <option value="continuous">Continuous Google Forms Layout</option>
                 <option value="section">Section-based Navigation</option>
               </select>
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-[#3C4043] mb-1">
+                Allowed College Email Domains (optional)
+              </label>
+              <input
+                type="text"
+                value={allowedEmailDomains}
+                onChange={(e) => setAllowedEmailDomains(e.target.value)}
+                placeholder="e.g., hindustanuniv.ac.in (blank = block Gmail/Yahoo)"
+                className="fg-touch-target w-full rounded-lg border border-[#DADCE0] px-3 py-2 text-sm"
+              />
             </div>
 
             <div>

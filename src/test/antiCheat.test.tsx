@@ -52,19 +52,19 @@ describe('Security & Anti-Cheating Monitor', () => {
     expect(onTerminated).toHaveBeenCalledTimes(1);
   });
 
-  it('warns for first 3 window blurs and terminates when focus is lost more than 3 times', () => {
+  it('silently tracks first 3 window blurs without warning and terminates when focus is lost more than 3 times', () => {
     vi.useFakeTimers();
     const onTerminated = vi.fn();
     const onWarning = vi.fn();
     render(<SecurityHarness onTerminated={onTerminated} onWarning={onWarning} />);
 
-    // 1st, 2nd, 3rd blur -> warn only
+    // 1st, 2nd, 3rd blur -> silent logging only (participants are not notified mid-exam)
     for (let i = 1; i <= 3; i++) {
       vi.advanceTimersByTime(3500);
       fireEvent(window, new Event('blur'));
       expect(onTerminated).not.toHaveBeenCalled();
     }
-    expect(onWarning).toHaveBeenCalledTimes(3);
+    expect(onWarning).not.toHaveBeenCalled();
 
     // 4th blur (> 3) -> immediate termination
     vi.advanceTimersByTime(3500);

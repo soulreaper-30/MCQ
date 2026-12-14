@@ -18,8 +18,9 @@ export interface PublicExamInfo {
   negative_marks_per_question: number;
   is_available: boolean;
   settings: {
-    presentation_mode: 'continuous' | 'section';
+    presentation_mode: 'continuous' | 'section' | 'single_question';
     require_email: boolean;
+    allowed_email_domains?: string;
     require_access_code: boolean;
     registration_number_pattern: string;
     publish_results_immediately: boolean;
@@ -63,6 +64,7 @@ export function StudentVerificationCard({
       requireEmail: exam.settings.require_email,
       requireAccessCode: exam.settings.require_access_code,
       registrationNumberPattern: exam.settings.registration_number_pattern,
+      allowedEmailDomains: exam.settings.allowed_email_domains,
     });
 
     const parsed = schema.safeParse({
@@ -172,7 +174,7 @@ export function StudentVerificationCard({
         {exam.settings.require_email && (
           <div>
             <label htmlFor="student-email" className="block text-sm font-medium text-[#202124] mb-1.5">
-              Email Address <span className="text-red-600">*</span>
+              College Email Address <span className="text-red-600">*</span>
             </label>
             <input
               id="student-email"
@@ -180,9 +182,16 @@ export function StudentVerificationCard({
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="student@institution.edu"
+              placeholder={
+                exam.settings.allowed_email_domains
+                  ? `name@${exam.settings.allowed_email_domains.split(',')[0].trim()}`
+                  : 'rollno@college.edu'
+              }
               className="fg-touch-target w-full border-b border-[#DADCE0] bg-transparent py-2.5 text-base text-[#202124] placeholder:text-[#80868B] focus:border-b-2 focus:border-[#673AB7] focus:outline-none"
             />
+            <p className="mt-1 text-xs text-[#5F6368]">
+              Use your official college email address (personal emails such as Gmail/Yahoo are not accepted).
+            </p>
           </div>
         )}
 

@@ -59,28 +59,35 @@ export function StudentInstructionsCard({
         <div className="rounded-lg border border-red-200 bg-red-50/70 p-4 space-y-2">
           <div className="flex items-center gap-2 text-red-900 font-semibold text-sm">
             <ShieldAlert className="h-4 w-4 text-red-600 shrink-0" />
-            <span>Security & Automatic Termination Policy</span>
+            <span>Complete Examination & Security Rules (Read Carefully Before Starting)</span>
           </div>
           <ul className="list-disc pl-5 text-xs text-red-900 space-y-1">
             <li>
-              <strong>First detected tab switch or hidden page event</strong> immediately terminates and locks your
-              attempt{exam.settings.zero_score_on_termination ? ' with a score of zero' : ''}.
+              <strong>Tab Switching / Page Hidden:</strong> The first detected tab switch or hidden page event immediately
+              terminates and locks your attempt with zero marks.
             </li>
             <li>
-              <strong>Copy and cut activities</strong> on examination content are detected and trigger immediate
-              termination (zero marks).
+              <strong>Copy & Cut Activity:</strong> Copying or cutting examination content is detected and immediately
+              terminates your attempt with zero marks.
             </li>
             <li>
-              <strong>Leaving window focus more than 3 times</strong> automatically terminates your attempt with zero
-              marks.
+              <strong>Window Focus & Overlays:</strong> Keep focus strictly inside the examination window. Repeatedly
+              leaving focus (more than 3 times) automatically terminates your attempt with zero marks without mid-exam
+              prompts.
             </li>
             {exam.settings.fullscreen_mode && (
               <li>
-                <strong>Fullscreen mode is enabled</strong> (policy:{' '}
+                <strong>Fullscreen Mode:</strong> Fullscreen mode is enabled (policy:{' '}
                 {exam.settings.fullscreen_policy.replace(/_/g, ' ')}).
               </li>
             )}
-            <li>Answers autosave continuously; you can submit once required questions are completed.</li>
+            <li>
+              <strong>Navigation & Autosave:</strong>{' '}
+              {exam.settings.presentation_mode === 'single_question'
+                ? 'Each question appears on its own page with Previous/Next controls.'
+                : 'Questions are presented in the configured form layout.'}{' '}
+              Answers autosave continuously, and all security rules above apply until final submission.
+            </li>
           </ul>
         </div>
 

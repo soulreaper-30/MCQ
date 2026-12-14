@@ -1,6 +1,46 @@
 import { corsHeaders, errorResponse, jsonResponse } from '../_shared/cors.ts';
 import { createServiceClient, signToken } from '../_shared/token.ts';
 
+const FREE_EMAIL_DOMAINS = new Set([
+  'gmail.com',
+  'googlemail.com',
+  'yahoo.com',
+  'yahoo.co.in',
+  'yahoo.in',
+  'hotmail.com',
+  'outlook.com',
+  'live.com',
+  'msn.com',
+  'icloud.com',
+  'me.com',
+  'mac.com',
+  'aol.com',
+  'proton.me',
+  'protonmail.com',
+  'zoho.com',
+  'ymail.com',
+  'rediffmail.com',
+  'gmx.com',
+  'mail.com',
+]);
+
+function isCollegeEmailValid(email: string, allowedDomainsCsv?: string | null): boolean {
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return false;
+  const domain = email.split('@')[1]?.toLowerCase() ?? '';
+  if (!domain) return false;
+
+  const allowed = (allowedDomainsCsv ?? '')
+    .split(',')
+    .map((d) => d.trim().toLowerCase().replace(/^@/, ''))
+    .filter(Boolean);
+
+  if (allowed.length > 0) {
+    return allowed.some((d) => domain === d || domain.endsWith(`.${d}`));
+  }
+
+  return !FREE_EMAIL_DOMAINS.has(domain);
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
@@ -62,8 +102,17 @@ Deno.serve(async (req) => {
       return errorResponse('Registration number format is invalid.', 400, 'INVALID_REG_FORMAT');
     }
 
-    if (settings?.require_email && (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
-      return errorResponse('A valid email address is required for this examination.', 400, 'INVALID_EMAIL');
+    if (settings?.require_email) {
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return errorResponse('A valid college email address is required for this examination.', 400, 'INVALID_EMAIL');
+      }
+      if (!isCollegeEmailValid(email, settings.allowed_email_domains)) {
+        return errorResponse(
+          'Please enter your official college email address (personal email providers like Gmail/Yahoo are not permitted).',
+          400,
+          'NON_COLLEGE_EMAIL',
+        );
+      }
     }
 
     if (settings?.require_access_code) {

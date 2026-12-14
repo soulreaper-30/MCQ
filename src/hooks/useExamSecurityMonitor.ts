@@ -210,7 +210,7 @@ export function useExamSecurityMonitor({
       }
     };
 
-    // Focus-loss monitoring: >3 focus losses triggers termination with zero marks
+    // Silent focus-loss monitoring: participants are informed upfront only; >3 triggers termination with zero marks
     const handleWindowBlur = () => {
       if (document.visibilityState === 'hidden') return;
       const now = Date.now();
@@ -229,9 +229,6 @@ export function useExamSecurityMonitor({
         return;
       }
 
-      onWarning(
-        `Focus left the examination window (${count}/3). Exceeding 3 times will terminate your exam with zero marks.`,
-      );
       void dispatchSecurityEvent({
         eventType: 'FOCUS_LOST',
         terminate: false,

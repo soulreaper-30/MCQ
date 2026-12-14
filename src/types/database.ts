@@ -9,7 +9,7 @@ export type ExamStatus =
   | 'closed'
   | 'archived';
 
-export type PresentationMode = 'continuous' | 'section';
+export type PresentationMode = 'continuous' | 'section' | 'single_question';
 export type FullscreenPolicy = 'log_only' | 'warn' | 'terminate';
 export type PastePolicy = 'log_only' | 'block_and_log' | 'terminate';
 export type AdmissionStatus = 'WAITING' | 'APPROVED' | 'REJECTED' | 'REVOKED' | 'EXPIRED';
@@ -70,6 +70,7 @@ export interface ExaminationSettings {
   randomize_options: boolean;
   presentation_mode: PresentationMode;
   require_email: boolean;
+  allowed_email_domains: string;
   require_access_code: boolean;
   registration_number_pattern: string;
   publish_results_immediately: boolean;
