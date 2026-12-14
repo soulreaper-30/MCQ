@@ -82,6 +82,8 @@ CREATE TABLE public.examination_settings (
   paste_policy TEXT NOT NULL DEFAULT 'log_only' CHECK (paste_policy IN ('log_only', 'block_and_log', 'terminate')),
   zero_score_on_termination BOOLEAN NOT NULL DEFAULT true,
   admission_expiry_minutes INTEGER NOT NULL DEFAULT 30 CHECK (admission_expiry_minutes >= 1 AND admission_expiry_minutes <= 1440),
+  questions_per_attempt INTEGER CHECK (questions_per_attempt IS NULL OR questions_per_attempt >= 1),
+  seconds_per_question INTEGER CHECK (seconds_per_question IS NULL OR seconds_per_question >= 0),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -245,6 +247,7 @@ CREATE TABLE public.examination_attempts (
   termination_reason TEXT,
   question_order JSONB NOT NULL DEFAULT '[]'::jsonb,
   option_orders JSONB NOT NULL DEFAULT '{}'::jsonb,
+  expired_question_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
   session_nonce_hash TEXT NOT NULL,
   last_activity_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   last_saved_at TIMESTAMPTZ,

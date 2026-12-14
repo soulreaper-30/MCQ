@@ -38,6 +38,8 @@ export const examFormSchema = z.object({
   paste_policy: z.enum(['log_only', 'block_and_log', 'terminate']).default('log_only'),
   zero_score_on_termination: z.boolean().default(true),
   admission_expiry_minutes: z.coerce.number().int().min(1).max(1440).default(30),
+  questions_per_attempt: z.union([z.coerce.number().int().min(1).max(1000), z.literal(''), z.null()]).optional().transform((v) => (v === '' || v === undefined ? null : v)),
+  seconds_per_question: z.union([z.coerce.number().int().min(0).max(3600), z.literal(''), z.null()]).optional().transform((v) => (v === '' || v === undefined || v === 0 ? null : v)),
 });
 
 export type ExamFormValues = z.infer<typeof examFormSchema>;

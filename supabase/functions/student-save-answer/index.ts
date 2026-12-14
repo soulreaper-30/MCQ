@@ -17,16 +17,19 @@ Deno.serve(async (req) => {
     }
 
     const body = await req.json();
+    const markExpiredQuestionId = body.markExpiredQuestionId ? String(body.markExpiredQuestionId) : null;
     const responses: Array<{ questionId: string; selectedOptionId: string | null; clientUpdatedAt?: string }> =
       Array.isArray(body.responses)
         ? body.responses
-        : [{ questionId: body.questionId, selectedOptionId: body.selectedOptionId ?? null, clientUpdatedAt: body.clientUpdatedAt }];
+        : body.questionId
+        ? [{ questionId: body.questionId, selectedOptionId: body.selectedOptionId ?? null, clientUpdatedAt: body.clientUpdatedAt }]
+        : [];
 
     const supabase = createServiceClient();
 
     const { data: attempt, error: attemptErr } = await supabase
       .from('examination_attempts')
-      .select('id, examination_id, student_id, status, deadline_at, termination_reason')
+      .select('id, examination_id, student_id, status, deadline_at, termination_reason, expired_question_ids')
       .eq('id', session.attemptId)
       .single();
 
@@ -59,12 +62,19 @@ Deno.serve(async (req) => {
       .eq('examination_id', attempt.examination_id);
     for (const q of examQs ?? []) validQuestionIds.add(q.id);
 
+    const expiredSet = new Set<string>(
+      Array.isArray(attempt.expired_question_ids) ? (attempt.expired_question_ids as string[]) : [],
+    );
+
     const savedAt = new Date().toISOString();
     const rowsToUpsert = [];
 
     for (const item of responses) {
       if (!item.questionId || !validQuestionIds.has(item.questionId)) {
         continue;
+      }
+      if (expiredSet.has(item.questionId)) {
+        return errorResponse('Time expired for this question; no marks can be awarded.', 409, 'QUESTION_EXPIRED');
       }
       if (item.selectedOptionId) {
         const { data: optCheck } = await supabase
@@ -98,14 +108,23 @@ Deno.serve(async (req) => {
       }
     }
 
+    if (markExpiredQuestionId && validQuestionIds.has(markExpiredQuestionId)) {
+      expiredSet.add(markExpiredQuestionId);
+    }
+
     await supabase
       .from('examination_attempts')
-      .update({ last_saved_at: savedAt, last_activity_at: savedAt })
+      .update({
+        last_saved_at: savedAt,
+        last_activity_at: savedAt,
+        expired_question_ids: Array.from(expiredSet),
+      })
       .eq('id', attempt.id);
 
     return jsonResponse({
       saved: true,
       count: rowsToUpsert.length,
+      expiredQuestionIds: Array.from(expiredSet),
       savedAt,
     });
   } catch (err) {

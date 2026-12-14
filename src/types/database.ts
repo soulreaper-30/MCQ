@@ -81,6 +81,8 @@ export interface ExaminationSettings {
   paste_policy: PastePolicy;
   zero_score_on_termination: boolean;
   admission_expiry_minutes: number;
+  questions_per_attempt: number | null;
+  seconds_per_question: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -207,6 +209,7 @@ export interface ExaminationAttempt {
   termination_reason: string | null;
   question_order: string[];
   option_orders: Record<string, string[]>;
+  expired_question_ids?: string[];
   last_activity_at: string;
   last_saved_at: string | null;
   device_info: string | null;

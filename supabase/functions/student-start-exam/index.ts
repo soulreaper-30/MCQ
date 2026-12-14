@@ -121,9 +121,18 @@ Deno.serve(async (req) => {
         .eq('examination_id', exam.id)
         .order('sort_order', { ascending: true });
 
-      const orderedQs = settings?.randomize_questions
-        ? cryptoShuffle(rawQuestions ?? [])
-        : (rawQuestions ?? []);
+      const drawLimit =
+        settings?.questions_per_attempt && settings.questions_per_attempt > 0
+          ? settings.questions_per_attempt
+          : null;
+
+      const baseQuestions = rawQuestions ?? [];
+      const orderedQs =
+        drawLimit && drawLimit < baseQuestions.length
+          ? cryptoShuffle(baseQuestions).slice(0, drawLimit)
+          : settings?.randomize_questions
+          ? cryptoShuffle(baseQuestions)
+          : baseQuestions;
 
       const qIds = orderedQs.map((q) => q.id);
       const { data: rawOptions } = qIds.length
@@ -255,6 +264,7 @@ Deno.serve(async (req) => {
         started_at: attempt.started_at,
         deadline_at: attempt.deadline_at,
         attempt_number: attempt.attempt_number,
+        expired_question_ids: Array.isArray(attempt.expired_question_ids) ? attempt.expired_question_ids : [],
       },
       student: {
         id: reg.student_id,

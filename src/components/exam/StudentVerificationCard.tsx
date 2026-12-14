@@ -29,6 +29,8 @@ export interface PublicExamInfo {
     fullscreen_policy: 'log_only' | 'warn' | 'terminate';
     paste_policy: 'log_only' | 'block_and_log' | 'terminate';
     zero_score_on_termination: boolean;
+    questions_per_attempt?: number | null;
+    seconds_per_question?: number | null;
   };
 }
 

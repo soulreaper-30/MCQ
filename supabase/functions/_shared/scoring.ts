@@ -36,12 +36,23 @@ export async function scoreAttemptAndPersist(
     .eq('id', params.examinationId)
     .single();
 
+  const { data: attemptRow } = await supabase
+    .from('examination_attempts')
+    .select('question_order')
+    .eq('id', params.attemptId)
+    .maybeSingle();
+
+  const assignedSet =
+    attemptRow && Array.isArray(attemptRow.question_order) && attemptRow.question_order.length > 0
+      ? new Set(attemptRow.question_order as string[])
+      : null;
+
   const { data: questions } = await supabase
     .from('questions')
     .select('id, marks, negative_marks')
     .eq('examination_id', params.examinationId);
 
-  const qList = (questions ?? []) as QuestionRow[];
+  const qList = ((questions ?? []) as QuestionRow[]).filter((q) => !assignedSet || assignedSet.has(q.id));
   const qIds = qList.map((q) => q.id);
 
   const { data: options } = qIds.length

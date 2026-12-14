@@ -78,6 +78,8 @@ export function ExamManagementModule({
   const [pastePolicy, setPastePolicy] = useState<'log_only' | 'block_and_log' | 'terminate'>('log_only');
   const [zeroOnTermination, setZeroOnTermination] = useState(true);
   const [admissionExpiryMinutes, setAdmissionExpiryMinutes] = useState(30);
+  const [questionsPerAttempt, setQuestionsPerAttempt] = useState<string>('');
+  const [secondsPerQuestion, setSecondsPerQuestion] = useState<string>('');
 
   const openCreateForm = () => {
     setEditingExam(null);
@@ -112,6 +114,8 @@ export function ExamManagementModule({
     setPastePolicy('log_only');
     setZeroOnTermination(true);
     setAdmissionExpiryMinutes(30);
+    setQuestionsPerAttempt('');
+    setSecondsPerQuestion('');
     setFormError(null);
     setShowForm(true);
   };
@@ -148,6 +152,8 @@ export function ExamManagementModule({
     setPastePolicy(s?.paste_policy ?? 'log_only');
     setZeroOnTermination(s?.zero_score_on_termination ?? true);
     setAdmissionExpiryMinutes(s?.admission_expiry_minutes ?? 30);
+    setQuestionsPerAttempt(s?.questions_per_attempt ? String(s.questions_per_attempt) : '');
+    setSecondsPerQuestion(s?.seconds_per_question ? String(s.seconds_per_question) : '');
     setFormError(null);
     setShowForm(true);
   };
@@ -183,6 +189,8 @@ export function ExamManagementModule({
       paste_policy: pastePolicy,
       zero_score_on_termination: zeroOnTermination,
       admission_expiry_minutes: admissionExpiryMinutes,
+      questions_per_attempt: questionsPerAttempt,
+      seconds_per_question: secondsPerQuestion,
     });
 
     if (!parsed.success) {
@@ -248,6 +256,8 @@ export function ExamManagementModule({
         paste_policy: v.paste_policy,
         zero_score_on_termination: v.zero_score_on_termination,
         admission_expiry_minutes: v.admission_expiry_minutes,
+        questions_per_attempt: v.questions_per_attempt,
+        seconds_per_question: v.seconds_per_question,
       };
 
       const { error: setErr } = await supabase
@@ -560,6 +570,36 @@ export function ExamManagementModule({
                 max={1440}
                 value={admissionExpiryMinutes}
                 onChange={(e) => setAdmissionExpiryMinutes(Number(e.target.value))}
+                className="fg-touch-target w-full rounded-lg border border-[#DADCE0] px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-[#3C4043] mb-1">
+                Questions Per Attempt (blank = all)
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={1000}
+                value={questionsPerAttempt}
+                onChange={(e) => setQuestionsPerAttempt(e.target.value)}
+                placeholder="e.g., 10 (drawn randomly from bank)"
+                className="fg-touch-target w-full rounded-lg border border-[#DADCE0] px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-[#3C4043] mb-1">
+                Seconds Per Question (blank/0 = no limit)
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={3600}
+                value={secondsPerQuestion}
+                onChange={(e) => setSecondsPerQuestion(e.target.value)}
+                placeholder="e.g., 60 for 1 min per question"
                 className="fg-touch-target w-full rounded-lg border border-[#DADCE0] px-3 py-2 text-sm"
               />
             </div>

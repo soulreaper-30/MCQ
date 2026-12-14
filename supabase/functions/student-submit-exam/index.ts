@@ -65,15 +65,24 @@ Deno.serve(async (req) => {
       });
     }
 
-    // On manual submit, verify all required questions have an answer
+    // On manual submit, verify all required assigned (and non-expired) questions have an answer
     if (!autoSubmit) {
+      const assignedIds = Array.isArray(attempt.question_order) ? new Set(attempt.question_order as string[]) : null;
+      const expiredIds = new Set<string>(
+        Array.isArray(attempt.expired_question_ids) ? (attempt.expired_question_ids as string[]) : [],
+      );
+
       const { data: requiredQs } = await supabase
         .from('questions')
         .select('id')
         .eq('examination_id', attempt.examination_id)
         .eq('is_required', true);
 
-      if ((requiredQs ?? []).length > 0) {
+      const checkableRequired = (requiredQs ?? []).filter(
+        (q) => (!assignedIds || assignedIds.size === 0 || assignedIds.has(q.id)) && !expiredIds.has(q.id),
+      );
+
+      if (checkableRequired.length > 0) {
         const { data: saved } = await supabase
           .from('student_responses')
           .select('question_id, selected_option_id')
@@ -82,7 +91,7 @@ Deno.serve(async (req) => {
         const answeredSet = new Set(
           (saved ?? []).filter((r) => r.selected_option_id !== null).map((r) => r.question_id),
         );
-        const missingIds = (requiredQs ?? []).filter((q) => !answeredSet.has(q.id)).map((q) => q.id);
+        const missingIds = checkableRequired.filter((q) => !answeredSet.has(q.id)).map((q) => q.id);
         if (missingIds.length > 0) {
           return errorResponse(
             `Please answer all required questions before submitting (${missingIds.length} remaining).`,

@@ -37,6 +37,7 @@ interface ExamRunnerProps {
   sections: QuestionSection[];
   questions: StudentQuestion[];
   initialResponses: Array<{ question_id: string; selected_option_id: string | null }>;
+  initialExpiredQuestionIds?: string[];
   onSubmitted: (payload: {
     attemptStatus: 'SUBMITTED' | 'AUTO_SUBMITTED';
     submittedAt: string;
@@ -57,6 +58,7 @@ export function StudentExamRunner({
   sections,
   questions,
   initialResponses,
+  initialExpiredQuestionIds = [],
   onSubmitted,
 }: ExamRunnerProps) {
   const serverOffsetMs = useMemo(() => {
@@ -77,14 +79,30 @@ export function StudentExamRunner({
     return map;
   });
 
+  const secondsPerQuestion = Number(exam.settings.seconds_per_question ?? 0);
+  const isSingleQuestionMode = exam.settings.presentation_mode === 'single_question' || secondsPerQuestion > 0;
+  const isSectionMode = !isSingleQuestionMode && exam.settings.presentation_mode === 'section';
+
+  const [expiredQuestionIds, setExpiredQuestionIds] = useState<Set<string>>(
+    () => new Set(initialExpiredQuestionIds),
+  );
+  const expiredRef = useRef<Set<string>>(expiredQuestionIds);
+  expiredRef.current = expiredQuestionIds;
+
   const [remainingSeconds, setRemainingSeconds] = useState(() =>
     computeRemainingSeconds(deadlineAtIso, serverOffsetMs),
   );
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('idle');
   const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
-  const [activeQuestionId, setActiveQuestionId] = useState<string | null>(questions[0]?.id ?? null);
+  const initialQIdx = useMemo(() => {
+    const idx = questions.findIndex((q) => !initialExpiredQuestionIds.includes(q.id));
+    return idx >= 0 ? idx : 0;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [currentSectionIdx, setCurrentSectionIdx] = useState(0);
-  const [currentQuestionIdx, setCurrentQuestionIdx] = useState(0);
+  const [currentQuestionIdx, setCurrentQuestionIdx] = useState(initialQIdx);
+  const [activeQuestionId, setActiveQuestionId] = useState<string | null>(questions[initialQIdx]?.id ?? null);
+  const [questionRemainingSeconds, setQuestionRemainingSeconds] = useState<number>(secondsPerQuestion);
   const [warningBanner, setWarningBanner] = useState<string | null>(null);
   const [validationMissingIds, setValidationMissingIds] = useState<Set<string>>(new Set());
   const [confirmSubmitOpen, setConfirmSubmitOpen] = useState(false);
@@ -127,6 +145,10 @@ export function StudentExamRunner({
     });
 
     if (error) {
+      if (error.code === 'QUESTION_EXPIRED') {
+        setExpiredQuestionIds((prev) => new Set(prev).add(questionId));
+        return;
+      }
       if (error.code === 'ATTEMPT_TERMINATED' || error.code === 'ATTEMPT_LOCKED') {
         clearPendingResponses(attemptId);
         onSubmitted({
@@ -253,7 +275,7 @@ export function StudentExamRunner({
     [submitting, flushPendingResponses, sessionToken, attemptId, onSubmitted, questions],
   );
 
-  // Server-anchored countdown timer
+  // Server-anchored global countdown timer
   useEffect(() => {
     const id = setInterval(() => {
       const rem = computeRemainingSeconds(deadlineAtIso, serverOffsetMs);
@@ -266,7 +288,76 @@ export function StudentExamRunner({
     return () => clearInterval(id);
   }, [deadlineAtIso, serverOffsetMs, submitExam]);
 
+  // Per-question countdown timer (e.g. 60 seconds per question)
+  useEffect(() => {
+    if (secondsPerQuestion <= 0 || questions.length === 0) return;
+    const currentQ = questions[currentQuestionIdx];
+    if (!currentQ) return;
+
+    const storageKey = `fg_q_deadlines_${attemptId}`;
+    const readDeadlines = (): Record<string, number> => {
+      try {
+        const raw = localStorage.getItem(storageKey);
+        return raw ? (JSON.parse(raw) as Record<string, number>) : {};
+      } catch {
+        return {};
+      }
+    };
+    const writeDeadlines = (map: Record<string, number>) => {
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(map));
+      } catch {
+        // Ignore storage errors
+      }
+    };
+
+    const deadlines = readDeadlines();
+    if (!deadlines[currentQ.id]) {
+      deadlines[currentQ.id] = Date.now() + secondsPerQuestion * 1000;
+      writeDeadlines(deadlines);
+    }
+
+    const updateTick = () => {
+      if (expiredRef.current.has(currentQ.id)) {
+        setQuestionRemainingSeconds(0);
+        return;
+      }
+      const rem = Math.max(0, Math.ceil((deadlines[currentQ.id] - Date.now()) / 1000));
+      setQuestionRemainingSeconds(rem);
+
+      if (rem <= 0) {
+        setExpiredQuestionIds((prev) => {
+          const next = new Set(prev);
+          next.add(currentQ.id);
+          return next;
+        });
+
+        void invokeEdgeFunction('student-save-answer', {
+          headers: { 'x-exam-session': sessionToken },
+          body: { markExpiredQuestionId: currentQ.id },
+        });
+
+        if (currentQuestionIdx < questions.length - 1) {
+          const nextIdx = currentQuestionIdx + 1;
+          setCurrentQuestionIdx(nextIdx);
+          setActiveQuestionId(questions[nextIdx]?.id ?? null);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        } else if (!autoSubmitTriggeredRef.current) {
+          autoSubmitTriggeredRef.current = true;
+          void submitExam(true);
+        }
+      }
+    };
+
+    updateTick();
+    const timerId = setInterval(updateTick, 1000);
+    return () => clearInterval(timerId);
+  }, [secondsPerQuestion, currentQuestionIdx, questions, attemptId, sessionToken, submitExam]);
+
   const handleSelectOption = async (questionId: string, optionId: string) => {
+    if (expiredRef.current.has(questionId)) {
+      return;
+    }
     setActiveQuestionId(questionId);
     setAnswers((prev) => ({ ...prev, [questionId]: optionId }));
     setValidationMissingIds((prev) => {
@@ -296,6 +387,10 @@ export function StudentExamRunner({
     });
 
     if (error) {
+      if (error.code === 'QUESTION_EXPIRED') {
+        setExpiredQuestionIds((prev) => new Set(prev).add(questionId));
+        return;
+      }
       if (error.code === 'ATTEMPT_TERMINATED' || error.code === 'ATTEMPT_LOCKED') {
         clearPendingResponses(attemptId);
         onSubmitted({
@@ -317,7 +412,7 @@ export function StudentExamRunner({
 
   const handleRequestSubmit = () => {
     const missing = questions
-      .filter((q) => q.is_required && !answers[q.id])
+      .filter((q) => q.is_required && !answers[q.id] && !expiredRef.current.has(q.id))
       .map((q) => q.id);
 
     if (missing.length > 0) {
@@ -340,8 +435,6 @@ export function StudentExamRunner({
   const answeredCount = questions.filter((q) => Boolean(answers[q.id])).length;
   const progressPct = questions.length > 0 ? Math.round((answeredCount / questions.length) * 100) : 0;
 
-  const isSingleQuestionMode = exam.settings.presentation_mode === 'single_question';
-  const isSectionMode = exam.settings.presentation_mode === 'section';
   const currentSingleQuestion = questions[currentQuestionIdx] ?? null;
   const currentSingleSection = currentSingleQuestion?.section_id
     ? sections.find((s) => s.id === currentSingleQuestion.section_id) ?? null
@@ -500,6 +593,7 @@ export function StudentExamRunner({
             {questions.map((q, idx) => {
               const isCurrent = idx === currentQuestionIdx;
               const isAnswered = Boolean(answers[q.id]);
+              const isExpired = expiredQuestionIds.has(q.id);
               return (
                 <button
                   key={q.id}
@@ -508,6 +602,8 @@ export function StudentExamRunner({
                   className={`h-8 min-w-[32px] px-2 rounded-md text-xs font-semibold border transition-colors ${
                     isCurrent
                       ? 'border-[#673AB7] bg-[#673AB7] text-white'
+                      : isExpired && !isAnswered
+                      ? 'border-red-200 bg-red-50 text-red-700'
                       : isAnswered
                       ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
                       : 'border-[#DADCE0] bg-white text-[#5F6368] hover:bg-gray-50'
@@ -536,6 +632,7 @@ export function StudentExamRunner({
             const globalIndex = questions.findIndex((item) => item.id === q.id);
             const selectedOptId = answers[q.id] ?? null;
             const isMissing = validationMissingIds.has(q.id);
+            const isExpired = expiredQuestionIds.has(q.id);
 
             return (
               <div
@@ -546,6 +643,36 @@ export function StudentExamRunner({
                   isMissing ? 'border-red-500 ring-1 ring-red-400' : ''
                 }`}
               >
+                {secondsPerQuestion > 0 && isSingleQuestionMode && (
+                  <div className="mb-3 space-y-1.5">
+                    <div className="flex items-center justify-between text-xs font-semibold">
+                      <span className="text-[#5F6368]">Question Time Limit</span>
+                      <span
+                        className={`font-mono px-2 py-0.5 rounded ${
+                          isExpired || questionRemainingSeconds <= 10
+                            ? 'bg-red-100 text-red-700'
+                            : 'bg-[#F0EBF8] text-[#673AB7]'
+                        }`}
+                      >
+                        {isExpired ? '00:00 (Expired)' : formatCountdown(questionRemainingSeconds)}
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-gray-100 overflow-hidden">
+                      <div
+                        className={`h-full transition-all duration-300 ${
+                          questionRemainingSeconds <= 10 ? 'bg-red-500' : 'bg-[#673AB7]'
+                        }`}
+                        style={{
+                          width: `${Math.max(
+                            0,
+                            Math.min(100, Math.round((questionRemainingSeconds / secondsPerQuestion) * 100)),
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+
                 <div className="flex items-start justify-between gap-2 mb-3">
                   <p className="text-base font-normal text-[#202124] leading-relaxed">
                     <span className="font-medium text-[#5F6368] mr-1.5">{globalIndex + 1}.</span>
@@ -575,7 +702,9 @@ export function StudentExamRunner({
                     return (
                       <label
                         key={opt.id}
-                        className={`fg-touch-target flex items-center gap-3.5 rounded-lg border px-3.5 py-3 cursor-pointer transition-colors ${
+                        className={`fg-touch-target flex items-center gap-3.5 rounded-lg border px-3.5 py-3 transition-colors ${
+                          isExpired ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'
+                        } ${
                           checked
                             ? 'border-[#673AB7] bg-[#F5F0FC]'
                             : 'border-transparent hover:bg-[#FAF9FC]'
@@ -586,8 +715,9 @@ export function StudentExamRunner({
                           name={`question-${q.id}`}
                           value={opt.id}
                           checked={checked}
+                          disabled={isExpired}
                           onChange={() => handleSelectOption(q.id, opt.id)}
-                          className="h-5 w-5 shrink-0 accent-[#673AB7] cursor-pointer"
+                          className="h-5 w-5 shrink-0 accent-[#673AB7] cursor-pointer disabled:cursor-not-allowed"
                         />
                         <span className="text-sm sm:text-[15px] text-[#202124] leading-snug">
                           {opt.option_text}
@@ -597,7 +727,15 @@ export function StudentExamRunner({
                   })}
                 </div>
 
-                {isMissing && (
+                {isExpired && (
+                  <p className="mt-3 text-xs font-semibold text-red-700">
+                    {selectedOptId
+                      ? 'Time expired — your recorded option is locked.'
+                      : 'Time expired — no marks awarded for this question.'}
+                  </p>
+                )}
+
+                {isMissing && !isExpired && (
                   <p className="mt-3 text-xs font-medium text-red-600">This is a required question.</p>
                 )}
               </div>

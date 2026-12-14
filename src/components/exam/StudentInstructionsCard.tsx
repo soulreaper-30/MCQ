@@ -83,11 +83,18 @@ export function StudentInstructionsCard({
             )}
             <li>
               <strong>Navigation & Autosave:</strong>{' '}
-              {exam.settings.presentation_mode === 'single_question'
+              {exam.settings.presentation_mode === 'single_question' || (exam.settings.seconds_per_question ?? 0) > 0
                 ? 'Each question appears on its own page with Previous/Next controls.'
                 : 'Questions are presented in the configured form layout.'}{' '}
               Answers autosave continuously, and all security rules above apply until final submission.
             </li>
+            {(exam.settings.seconds_per_question ?? 0) > 0 && (
+              <li>
+                <strong>Per-Question Time Limit ({exam.settings.seconds_per_question} seconds):</strong> You have{' '}
+                {exam.settings.seconds_per_question} seconds per question. If time runs out before you answer a
+                question, that question is locked with no marks and advances automatically.
+              </li>
+            )}
           </ul>
         </div>
 

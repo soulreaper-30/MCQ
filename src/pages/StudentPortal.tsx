@@ -44,6 +44,7 @@ export function StudentPortal() {
     sections: QuestionSection[];
     questions: StudentQuestion[];
     savedResponses: Array<{ question_id: string; selected_option_id: string | null }>;
+    expiredQuestionIds: string[];
   } | null>(null);
 
   const [completionData, setCompletionData] = useState<{
@@ -96,7 +97,7 @@ export function StudentPortal() {
         const { deviceInfo, browserInfo } = detectDeviceAndBrowser();
         const { data: startData, error } = await invokeEdgeFunction<{
           sessionToken: string;
-          attempt: { id: string; started_at: string; deadline_at: string };
+          attempt: { id: string; started_at: string; deadline_at: string; expired_question_ids?: string[] };
           sections: QuestionSection[];
           questions: StudentQuestion[];
           savedResponses: Array<{ question_id: string; selected_option_id: string | null }>;
@@ -116,6 +117,7 @@ export function StudentPortal() {
             sections: startData.sections,
             questions: startData.questions,
             savedResponses: startData.savedResponses,
+            expiredQuestionIds: startData.attempt.expired_question_ids ?? [],
           });
           setStage('exam');
           return;
@@ -266,7 +268,7 @@ export function StudentPortal() {
     const { deviceInfo, browserInfo } = detectDeviceAndBrowser();
     const { data, error } = await invokeEdgeFunction<{
       sessionToken: string;
-      attempt: { id: string; started_at: string; deadline_at: string };
+      attempt: { id: string; started_at: string; deadline_at: string; expired_question_ids?: string[] };
       sections: QuestionSection[];
       questions: StudentQuestion[];
       savedResponses: Array<{ question_id: string; selected_option_id: string | null }>;
@@ -298,6 +300,7 @@ export function StudentPortal() {
         sections: data.sections,
         questions: data.questions,
         savedResponses: data.savedResponses,
+        expiredQuestionIds: data.attempt.expired_question_ids ?? [],
       });
       setStage('exam');
     }
@@ -371,6 +374,7 @@ export function StudentPortal() {
             sections={activeExamData.sections}
             questions={activeExamData.questions}
             initialResponses={activeExamData.savedResponses}
+            initialExpiredQuestionIds={activeExamData.expiredQuestionIds}
             onSubmitted={(payload) => {
               setCompletionData({
                 mode: payload.attemptStatus,

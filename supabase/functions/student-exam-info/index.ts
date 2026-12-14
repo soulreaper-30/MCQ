@@ -47,14 +47,21 @@ Deno.serve(async (req) => {
       .select(`
         presentation_mode, require_email, allowed_email_domains, require_access_code,
         registration_number_pattern, publish_results_immediately, results_published,
-        fullscreen_mode, fullscreen_policy, paste_policy, zero_score_on_termination
+        fullscreen_mode, fullscreen_policy, paste_policy, zero_score_on_termination,
+        questions_per_attempt, seconds_per_question
       `)
       .eq('examination_id', exam.id)
       .maybeSingle();
 
+    const effectiveTotalQuestions =
+      settings?.questions_per_attempt && settings.questions_per_attempt > 0
+        ? Math.min(settings.questions_per_attempt, exam.total_questions)
+        : exam.total_questions;
+
     return jsonResponse({
       examination: {
         ...exam,
+        total_questions: effectiveTotalQuestions,
         settings: settings ?? {
           presentation_mode: 'single_question',
           require_email: true,
@@ -67,6 +74,8 @@ Deno.serve(async (req) => {
           fullscreen_policy: 'log_only',
           paste_policy: 'log_only',
           zero_score_on_termination: true,
+          questions_per_attempt: null,
+          seconds_per_question: null,
         },
       },
       serverNow: new Date().toISOString(),
