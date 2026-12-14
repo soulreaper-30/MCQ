@@ -34,7 +34,11 @@ Deno.serve(async (req) => {
       ? await query.eq('id', examIdentifier).maybeSingle()
       : await query.eq('share_code', examIdentifier).maybeSingle();
 
-    if (error || !exam) {
+    if (error) {
+      console.error('student-exam-info query error:', error.message);
+      return errorResponse('Unable to load examination metadata.', 500, 'QUERY_FAILED');
+    }
+    if (!exam) {
       return errorResponse('Examination not found', 404, 'EXAM_NOT_FOUND');
     }
 

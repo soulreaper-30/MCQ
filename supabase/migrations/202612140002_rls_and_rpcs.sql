@@ -508,8 +508,10 @@ CREATE TRIGGER trg_questions_count_sync
   FOR EACH ROW EXECUTE FUNCTION public.sync_exam_question_count();
 
 -- 6. Grants
-GRANT USAGE ON SCHEMA public TO anon, authenticated;
-GRANT ALL ON ALL TABLES IN SCHEMA public TO authenticated;
+GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+GRANT ALL ON ALL TABLES IN SCHEMA public TO authenticated, service_role;
+GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO authenticated, service_role;
+GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.is_active_admin() TO authenticated;
 GRANT EXECUTE ON FUNCTION public.is_full_admin() TO authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_admit_registration(UUID) TO authenticated;
