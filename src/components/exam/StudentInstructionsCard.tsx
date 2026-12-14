@@ -67,7 +67,7 @@ export function StudentInstructionsCard({
               attempt{exam.settings.zero_score_on_termination ? ' with a score of zero' : ''}.
             </li>
             <li>
-              <strong>Copy and cut attempts</strong> on examination content are blocked and trigger immediate
+              <strong>Copy and cut activities</strong> on examination content are detected and trigger immediate
               termination.
             </li>
             {exam.settings.fullscreen_mode && (

@@ -117,9 +117,8 @@ export function useExamSecurityMonitor({
       }
     };
 
-    // 11.2 Copy Detection — Immediate termination
-    const handleCopy = (e: ClipboardEvent) => {
-      e.preventDefault();
+    // 11.2 Copy Detection — Allow copy operation while detecting & terminating immediately
+    const handleCopy = () => {
       void dispatchSecurityEvent({
         eventType: 'COPY_ATTEMPT',
         terminate: true,
@@ -155,14 +154,14 @@ export function useExamSecurityMonitor({
       });
     };
 
-    // 11.5 Keyboard Shortcut Restrictions (best-effort)
+    // 11.5 Keyboard Shortcut Restrictions (best-effort; allow Ctrl/Cmd+C so copy event fires & is detected)
     const handleKeyDown = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
       if (!mod) return;
       const k = e.key.toLowerCase();
       const restricted =
-        (e.ctrlKey && ['c', 'x', 'u', 's', 'p', 'f'].includes(k)) ||
-        (e.metaKey && ['c', 'f'].includes(k));
+        (e.ctrlKey && ['x', 'u', 's', 'p', 'f'].includes(k)) ||
+        (e.metaKey && ['f'].includes(k));
 
       if (restricted) {
         e.preventDefault();

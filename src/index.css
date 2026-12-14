@@ -49,9 +49,8 @@
 }
 
 .fg-exam-protected {
-  -webkit-user-select: none;
-  user-select: none;
-  -webkit-touch-callout: none;
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 .fg-safe-bottom {

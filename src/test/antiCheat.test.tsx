@@ -58,10 +58,11 @@ describe('Security & Anti-Cheating Monitor', () => {
     expect(onTerminated).not.toHaveBeenCalled();
   });
 
-  it('blocks and terminates immediately on copy and cut events', () => {
+  it('allows default copy behavior while detecting and terminating on copy and cut events', () => {
     const onTerminatedCopy = vi.fn();
     const { unmount } = render(<SecurityHarness onTerminated={onTerminatedCopy} onWarning={vi.fn()} />);
-    fireEvent.copy(document);
+    const copyAllowed = fireEvent.copy(document);
+    expect(copyAllowed).toBe(true);
     expect(onTerminatedCopy).toHaveBeenCalledTimes(1);
     unmount();
 
