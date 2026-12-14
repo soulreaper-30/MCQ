@@ -388,8 +388,9 @@ export function StudentExamRunner({
 
     if (error) {
       if (error.code === 'QUESTION_EXPIRED') {
-        clearPendingResponses(attemptId);
-        return false;
+        setExpiredQuestionIds((prev) => new Set(prev).add(questionId));
+        clearPendingResponses(attemptId, [questionId]);
+        return;
       }
       if (error.code === 'ATTEMPT_TERMINATED' || error.code === 'ATTEMPT_LOCKED') {
         clearPendingResponses(attemptId);
