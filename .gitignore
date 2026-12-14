@@ -20,3 +20,6 @@ supabase/.temp
 Thumbs.db
 *.log
 coverage
+
+.vercel
+.env*
