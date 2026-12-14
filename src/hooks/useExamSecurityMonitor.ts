@@ -1,0 +1,256 @@
+import { useCallback, useEffect, useRef } from 'react';
+import {
+  clearPendingSecurityEvents,
+  enqueuePendingSecurityEvent,
+  getPendingSecurityEvents,
+} from '../lib/examEngine';
+import { invokeEdgeFunction } from '../lib/supabase';
+import type { FullscreenPolicy, PastePolicy, SecurityEventType } from '../types/database';
+
+interface SecurityMonitorOptions {
+  enabled: boolean;
+  attemptId: string;
+  sessionToken: string;
+  startedAtIso: string;
+  currentQuestionId: string | null;
+  fullscreenMode: boolean;
+  fullscreenPolicy: FullscreenPolicy;
+  pastePolicy: PastePolicy;
+  onTerminated: (reason: string) => void;
+  onWarning: (message: string) => void;
+  onNetworkChange: (isOnline: boolean) => void;
+}
+
+export function useExamSecurityMonitor({
+  enabled,
+  attemptId,
+  sessionToken,
+  startedAtIso,
+  currentQuestionId,
+  fullscreenMode,
+  fullscreenPolicy,
+  pastePolicy,
+  onTerminated,
+  onWarning,
+  onNetworkChange,
+}: SecurityMonitorOptions) {
+  const terminatedLockRef = useRef(false);
+  const currentQuestionRef = useRef<string | null>(currentQuestionId);
+  currentQuestionRef.current = currentQuestionId;
+
+  const getElapsedSeconds = useCallback(() => {
+    const startMs = new Date(startedAtIso).getTime();
+    if (Number.isNaN(startMs)) return 0;
+    return Math.max(0, Math.floor((Date.now() - startMs) / 1000));
+  }, [startedAtIso]);
+
+  const dispatchSecurityEvent = useCallback(
+    async (params: {
+      eventType: SecurityEventType;
+      terminate?: boolean;
+      terminationReason?: string;
+      metadata?: Record<string, unknown>;
+    }) => {
+      if (!attemptId || !sessionToken) return;
+      const elapsedSeconds = getElapsedSeconds();
+      const qId = currentQuestionRef.current;
+
+      if (params.terminate) {
+        if (terminatedLockRef.current) return;
+        terminatedLockRef.current = true;
+        onTerminated(params.terminationReason || 'Examination security violation.');
+      }
+
+      const payload = {
+        eventType: params.eventType,
+        questionId: qId,
+        elapsedSeconds,
+        metadata: params.metadata ?? {},
+        terminate: Boolean(params.terminate),
+        terminationReason: params.terminationReason,
+      };
+
+      const { error } = await invokeEdgeFunction('student-security-event', {
+        headers: { 'x-exam-session': sessionToken },
+        body: payload,
+      });
+
+      if (error && error.status === 0) {
+        // Offline: preserve security evidence locally and reconcile upon reconnection
+        enqueuePendingSecurityEvent(attemptId, {
+          ...payload,
+          queuedAt: new Date().toISOString(),
+        });
+      }
+    },
+    [attemptId, sessionToken, getElapsedSeconds, onTerminated],
+  );
+
+  // Flush any queued offline security events when connectivity returns
+  const flushPendingSecurityEvents = useCallback(async () => {
+    if (!attemptId || !sessionToken) return;
+    const queued = getPendingSecurityEvents(attemptId);
+    if (queued.length === 0) return;
+
+    const { error } = await invokeEdgeFunction('student-security-event', {
+      headers: { 'x-exam-session': sessionToken },
+      body: { events: queued },
+    });
+
+    if (!error) {
+      clearPendingSecurityEvents(attemptId);
+    }
+  }, [attemptId, sessionToken]);
+
+  useEffect(() => {
+    if (!enabled) return;
+
+    // 11.1 Tab Switching / Page Hidden — First detected hidden event triggers immediate termination
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        void dispatchSecurityEvent({
+          eventType: 'TAB_SWITCH',
+          terminate: true,
+          terminationReason: 'Examination security violation (tab switch / page hidden).',
+          metadata: { visibilityState: document.visibilityState },
+        });
+      }
+    };
+
+    // 11.2 Copy Detection — Immediate termination
+    const handleCopy = (e: ClipboardEvent) => {
+      e.preventDefault();
+      void dispatchSecurityEvent({
+        eventType: 'COPY_ATTEMPT',
+        terminate: true,
+        terminationReason: 'Examination security violation (copy attempt detected).',
+      });
+    };
+
+    // 11.3 Cut Detection — Immediate termination
+    const handleCut = (e: ClipboardEvent) => {
+      e.preventDefault();
+      void dispatchSecurityEvent({
+        eventType: 'CUT_ATTEMPT',
+        terminate: true,
+        terminationReason: 'Examination security violation (cut attempt detected).',
+      });
+    };
+
+    // 11.4 Paste Detection — Configurable policy
+    const handlePaste = (e: ClipboardEvent) => {
+      if (pastePolicy === 'block_and_log') {
+        e.preventDefault();
+        onWarning('Pasting content is restricted during this examination.');
+      } else if (pastePolicy === 'terminate') {
+        e.preventDefault();
+      }
+      const targetEl = e.target as HTMLElement | null;
+      void dispatchSecurityEvent({
+        eventType: 'PASTE_ATTEMPT',
+        terminate: pastePolicy === 'terminate',
+        terminationReason:
+          pastePolicy === 'terminate' ? 'Examination security violation (paste attempt).' : undefined,
+        metadata: { fieldId: targetEl?.id || targetEl?.tagName || 'unknown' },
+      });
+    };
+
+    // 11.5 Keyboard Shortcut Restrictions (best-effort)
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (!mod) return;
+      const k = e.key.toLowerCase();
+      const restricted =
+        (e.ctrlKey && ['c', 'x', 'u', 's', 'p', 'f'].includes(k)) ||
+        (e.metaKey && ['c', 'f'].includes(k));
+
+      if (restricted) {
+        e.preventDefault();
+        onWarning(`Restricted keyboard shortcut (${e.metaKey ? 'Cmd' : 'Ctrl'}+${k.toUpperCase()}) blocked.`);
+        void dispatchSecurityEvent({
+          eventType: 'RESTRICTED_SHORTCUT',
+          metadata: { shortcut: `${e.metaKey ? 'Cmd' : 'Ctrl'}+${k.toUpperCase()}` },
+        });
+      }
+    };
+
+    // 11.6 Fullscreen Monitoring
+    const handleFullscreenChange = () => {
+      if (fullscreenMode && !document.fullscreenElement) {
+        if (fullscreenPolicy === 'warn') {
+          onWarning('You exited fullscreen mode. Please remain in fullscreen during the examination.');
+        }
+        void dispatchSecurityEvent({
+          eventType: 'FULLSCREEN_EXIT',
+          terminate: fullscreenPolicy === 'terminate',
+          terminationReason:
+            fullscreenPolicy === 'terminate'
+              ? 'Examination security violation (exited mandatory fullscreen mode).'
+              : undefined,
+        });
+      }
+    };
+
+    // 11.7 Page Lifecycle & Network Monitoring
+    const handlePageHide = () => {
+      if (document.visibilityState === 'hidden') {
+        void dispatchSecurityEvent({
+          eventType: 'PAGE_HIDDEN',
+          terminate: true,
+          terminationReason: 'Examination security violation (page hidden/navigated away).',
+        });
+      }
+    };
+
+    const handleOffline = () => {
+      onNetworkChange(false);
+      enqueuePendingSecurityEvent(attemptId, {
+        eventType: 'NETWORK_DISCONNECTED',
+        questionId: currentQuestionRef.current,
+        elapsedSeconds: getElapsedSeconds(),
+        queuedAt: new Date().toISOString(),
+      });
+    };
+
+    const handleOnline = () => {
+      onNetworkChange(true);
+      void dispatchSecurityEvent({ eventType: 'NETWORK_RECONNECTED' });
+      void flushPendingSecurityEvents();
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    document.addEventListener('copy', handleCopy);
+    document.addEventListener('cut', handleCut);
+    document.addEventListener('paste', handlePaste);
+    document.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('online', handleOnline);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      document.removeEventListener('copy', handleCopy);
+      document.removeEventListener('cut', handleCut);
+      document.removeEventListener('paste', handlePaste);
+      document.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [
+    enabled,
+    attemptId,
+    fullscreenMode,
+    fullscreenPolicy,
+    pastePolicy,
+    dispatchSecurityEvent,
+    flushPendingSecurityEvents,
+    getElapsedSeconds,
+    onNetworkChange,
+    onWarning,
+  ]);
+
+  return { flushPendingSecurityEvents };
+}

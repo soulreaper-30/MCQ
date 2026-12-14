@@ -1,32 +1,5 @@
 import { corsHeaders, errorResponse, jsonResponse } from '../_shared/cors.ts';
-import { createServiceClient, sha256Hex, signStudentToken } from '../_shared/token.ts';
-
-interface VerifyRequest {
-  name?: string;
-  email: string;
-  registerNumber?: string;
-  examId?: string;
-  otpCode?: string;
-  requestOtp?: boolean;
-  checkOnly?: boolean;
-}
-
-const DEFAULT_EXAM_ID = '11111111-1111-4111-8111-111111111101';
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-// Lightweight per-isolate sliding-window rate limiter for abuse protection
-const requestWindows = new Map<string, number[]>();
-function isRateLimited(key: string, maxRequests = 30, windowMs = 60_000): boolean {
-  const now = Date.now();
-  const timestamps = (requestWindows.get(key) ?? []).filter((t) => now - t < windowMs);
-  if (timestamps.length >= maxRequests) {
-    requestWindows.set(key, timestamps);
-    return true;
-  }
-  timestamps.push(now);
-  requestWindows.set(key, timestamps);
-  return false;
-}
+import { createServiceClient, signToken } from '../_shared/token.ts';
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
@@ -37,340 +10,222 @@ Deno.serve(async (req) => {
   }
 
   try {
-    const clientIp =
-      req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
-      req.headers.get('cf-connecting-ip') ||
-      'unknown';
+    const body = await req.json();
+    const examIdentifier = String(body.examId ?? '').trim();
+    const fullName = String(body.fullName ?? '').trim();
+    const registrationNumber = String(body.registrationNumber ?? '').trim().toUpperCase();
+    const email = body.email ? String(body.email).trim().toLowerCase() : null;
+    const accessCode = body.accessCode ? String(body.accessCode).trim() : null;
+    const deviceInfo = body.deviceInfo ? String(body.deviceInfo).slice(0, 200) : null;
+    const browserInfo = body.browserInfo ? String(body.browserInfo).slice(0, 200) : null;
+    const userAgent = req.headers.get('user-agent')?.slice(0, 300) ?? null;
 
-    const body = (await req.json()) as VerifyRequest;
-    const email = (body.email ?? '').trim().toLowerCase();
-    const derivedRegister = email.split('@')[0]?.trim().toUpperCase() || '';
-    const registerNumber = (body.registerNumber ?? derivedRegister).trim().toUpperCase();
-    const name = (body.name ?? '').trim();
-    const checkOnly = Boolean(body.checkOnly);
-
-    if (!email || !registerNumber) {
-      return errorResponse('Please enter your university-issued student email.', 400, 'MISSING_FIELDS');
-    }
-    if (email.length > 254 || name.length > 120 || registerNumber.length > 40) {
-      return errorResponse('Input exceeds maximum allowed length.', 400, 'INPUT_TOO_LONG');
-    }
-    if (!EMAIL_REGEX.test(email)) {
-      return errorResponse('Please enter a valid university email address.', 400, 'INVALID_EMAIL');
-    }
-
-    if (isRateLimited(`${clientIp}:${email}`, checkOnly ? 40 : 15, 60_000)) {
-      return errorResponse('Too many verification requests. Please wait a moment and try again.', 429, 'RATE_LIMITED');
+    if (!examIdentifier || !fullName || !registrationNumber) {
+      return errorResponse('Full name and registration number are required.', 400, 'VALIDATION_ERROR');
     }
 
     const supabase = createServiceClient();
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(examIdentifier);
 
-    // 1. Load target examination (explicit ID or active ML101 default)
-    let examQuery = supabase.from('examinations').select('*');
-    if (body.examId) {
-      examQuery = examQuery.eq('id', body.examId.trim());
-    } else {
-      examQuery = examQuery.eq('is_active', true).order('created_at', { ascending: true }).limit(1);
+    const { data: exam, error: examErr } = isUuid
+      ? await supabase.from('examinations').select('*').eq('id', examIdentifier).maybeSingle()
+      : await supabase.from('examinations').select('*').eq('share_code', examIdentifier).maybeSingle();
+
+    if (examErr || !exam) {
+      return errorResponse('Examination not found.', 404, 'EXAM_NOT_FOUND');
     }
-    const [{ data: exam, error: examErr }, { data: settings }] = await Promise.all([
-      examQuery.maybeSingle(),
-      supabase.from('app_settings').select('*').eq('id', 1).maybeSingle(),
-    ]);
 
-    let targetExam = exam;
-    if (examErr || !targetExam) {
-      const { data: fallbackExam } = await supabase
-        .from('examinations')
-        .select('*')
-        .eq('id', DEFAULT_EXAM_ID)
-        .maybeSingle();
-      if (!fallbackExam) {
-        return errorResponse('Active assessment configuration could not be found.', 404, 'EXAM_NOT_FOUND');
+    const { data: settings } = await supabase
+      .from('examination_settings')
+      .select('*')
+      .eq('examination_id', exam.id)
+      .maybeSingle();
+
+    if (!exam.is_available || !['published', 'active'].includes(exam.status)) {
+      if (exam.status === 'admission_closed') {
+        return errorResponse('Admissions are closed for this examination.', 403, 'ADMISSION_CLOSED');
       }
-      targetExam = fallbackExam;
-    }
-    if (!targetExam.is_active) {
-      return errorResponse('This assessment is currently inactive.', 403, 'EXAM_INACTIVE');
+      return errorResponse('This examination is not currently accepting registrations.', 403, 'EXAM_UNAVAILABLE');
     }
 
     const now = Date.now();
-    if (targetExam.starts_at && now < new Date(targetExam.starts_at).getTime()) {
-      return errorResponse('This assessment has not started yet.', 403, 'EXAM_NOT_STARTED');
+    if (exam.start_time && now < new Date(exam.start_time).getTime()) {
+      return errorResponse('This examination has not started yet.', 403, 'EXAM_NOT_STARTED');
     }
-    if (targetExam.ends_at && now > new Date(targetExam.ends_at).getTime()) {
-      return errorResponse('The assessment window has closed.', 403, 'EXAM_ENDED');
-    }
-
-    // 2. Verify student against registered roster by email
-    const { data: student, error: stuErr } = await supabase
-      .from('student_roster')
-      .select('*')
-      .ilike('email', email)
-      .maybeSingle();
-
-    if (stuErr || !student) {
-      return errorResponse(
-        'Access denied: Your roll number is not registered for this assessment.',
-        401,
-        'UNREGISTERED_STUDENT',
-      );
+    if (exam.end_time && now > new Date(exam.end_time).getTime()) {
+      return errorResponse('This examination window has ended.', 403, 'EXAM_ENDED');
     }
 
-    if (student.is_blocked) {
-      return errorResponse(
-        student.block_reason || 'Access denied: Your login has been marked Blocked by the administrator.',
-        403,
-        'STUDENT_BLOCKED',
-      );
+    const pattern = settings?.registration_number_pattern ?? '^[A-Za-z0-9/_-]{3,32}$';
+    const regex = new RegExp(pattern);
+    if (!regex.test(registrationNumber)) {
+      return errorResponse('Registration number format is invalid.', 400, 'INVALID_REG_FORMAT');
     }
 
-    if (!student.is_eligible) {
-      return errorResponse(
-        'Access denied: Your login is currently ineligible for this assessment.',
-        403,
-        'STUDENT_INELIGIBLE',
-      );
+    if (settings?.require_email && (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
+      return errorResponse('A valid email address is required for this examination.', 400, 'INVALID_EMAIL');
     }
 
-    // 3. Check per-exam eligibility list if enabled
-    if (targetExam.restrict_to_eligibility_list) {
-      const { data: elig } = await supabase
-        .from('exam_eligibility')
-        .select('is_allowed')
-        .eq('exam_id', targetExam.id)
-        .eq('student_id', student.id)
-        .maybeSingle();
-
-      if (!elig || !elig.is_allowed) {
-        return errorResponse(
-          'Access denied: Your roll number is not registered for this assessment.',
-          403,
-          'NOT_IN_EXAM_ROSTER',
-        );
+    if (settings?.require_access_code) {
+      if (!accessCode || accessCode !== (exam.access_code ?? '')) {
+        return errorResponse('Invalid examination access code.', 403, 'INVALID_ACCESS_CODE');
       }
     }
 
-    // 4. Inspect existing attempts for (exam_id, student_id)
-    const { data: attempts } = await supabase
-      .from('exam_attempts')
+    // Check existing registration for this examination
+    const { data: existingReg } = await supabase
+      .from('examination_registrations')
       .select('*')
-      .eq('exam_id', targetExam.id)
-      .eq('student_id', student.id)
-      .order('attempt_number', { ascending: false });
+      .eq('examination_id', exam.id)
+      .eq('registration_number', registrationNumber)
+      .maybeSingle();
 
-    const allAttempts = attempts ?? [];
-    const activeAttempt = allAttempts.find((a) => a.status === 'pending' || a.status === 'in_progress');
-    const finishedAttempt = allAttempts.find((a) =>
-      a.status === 'completed' || a.status === 'auto_locked' || a.status === 'expired'
-    );
-    const finishedCount = allAttempts.filter((a) =>
-      a.status === 'completed' || a.status === 'auto_locked' || a.status === 'expired'
-    ).length;
-
-    if (!activeAttempt && finishedCount >= targetExam.max_attempts && finishedAttempt) {
-      const { data: existingResult } = await supabase
-        .from('result_records')
-        .select('*')
-        .eq('attempt_id', finishedAttempt.id)
+    if (existingReg) {
+      // Check if an un-archived attempt exists for this registration
+      const { data: existingAttempt } = await supabase
+        .from('examination_attempts')
+        .select('id, status, termination_reason, submitted_at, terminated_at, deadline_at')
+        .eq('registration_id', existingReg.id)
+        .eq('is_reset_archived', false)
         .maybeSingle();
 
-      const msg =
-        finishedAttempt.status === 'auto_locked'
-          ? 'Access denied: Your previous session was auto-locked due to a lockdown violation. Single-attempt policy applies.'
-          : 'Access denied: You have already submitted this assessment. Only one attempt is permitted.';
+      if (existingAttempt) {
+        if (existingAttempt.status === 'TERMINATED') {
+          return errorResponse(
+            'Your attempt has been locked due to a security violation. Please contact the examination administrator.',
+            403,
+            'ATTEMPT_TERMINATED',
+            { attemptId: existingAttempt.id, status: 'TERMINATED' },
+          );
+        }
 
-      return jsonResponse(
-        {
-          error: msg,
-          code: 'ATTEMPT_LIMIT_REACHED',
-          completedAttemptId: finishedAttempt.id,
-          attemptStatus: existingResult?.status ?? (finishedAttempt.status === 'auto_locked' ? 'Auto-Locked' : 'Completed'),
-          existingResult: existingResult
-            ? {
-                ...existingResult,
-                student_roster: {
-                  full_name: student.full_name,
-                  register_number: student.register_number,
-                  email: student.email,
-                },
-                lockReason: finishedAttempt.lock_reason,
-              }
-            : null,
-        },
-        409,
-      );
-    }
+        if (existingAttempt.status === 'SUBMITTED' || existingAttempt.status === 'AUTO_SUBMITTED') {
+          const waitingToken = await signToken({
+            kind: 'waiting',
+            registrationId: existingReg.id,
+            studentId: existingReg.student_id,
+            examId: exam.id,
+            exp: Date.now() + 1000 * 60 * 60 * 6,
+          });
+          return jsonResponse({
+            flowState: 'ALREADY_COMPLETED',
+            registration: existingReg,
+            attemptId: existingAttempt.id,
+            attemptStatus: existingAttempt.status,
+            waitingToken,
+          });
+        }
 
-    if (activeAttempt && activeAttempt.status === 'in_progress') {
-      return errorResponse(
-        'An active assessment session is already in progress for this student. Contact the administrator to reset your attempt if needed.',
-        409,
-        'DUPLICATE_ACTIVE_ATTEMPT',
-      );
-    }
+        if (existingAttempt.status === 'IN_PROGRESS') {
+          // Allow session recovery of the existing IN_PROGRESS attempt (never create a duplicate)
+          const waitingToken = await signToken({
+            kind: 'waiting',
+            registrationId: existingReg.id,
+            studentId: existingReg.student_id,
+            examId: exam.id,
+            exp: Date.now() + 1000 * 60 * 60 * 6,
+          });
+          return jsonResponse({
+            flowState: 'RECOVER_ATTEMPT',
+            registration: existingReg,
+            attemptId: existingAttempt.id,
+            waitingToken,
+          });
+        }
+      }
 
-    if (checkOnly) {
+      if (existingReg.admission_status === 'REJECTED') {
+        return errorResponse(
+          existingReg.rejection_reason || 'Your entry request was rejected by the administrator.',
+          403,
+          'ADMISSION_REJECTED',
+        );
+      }
+      if (existingReg.admission_status === 'REVOKED') {
+        return errorResponse('Your admission authorization was revoked by the administrator.', 403, 'ADMISSION_REVOKED');
+      }
+
+      // Existing registration still WAITING or APPROVED without attempt -> resume waiting room cleanly
+      const waitingToken = await signToken({
+        kind: 'waiting',
+        registrationId: existingReg.id,
+        studentId: existingReg.student_id,
+        examId: exam.id,
+        exp: Date.now() + 1000 * 60 * 60 * 6,
+      });
+
       return jsonResponse({
-        eligible: true,
-        student: {
-          id: student.id,
-          fullName: student.full_name,
-          registerNumber: student.register_number,
-          email: student.email,
-        },
+        flowState: 'WAITING_ROOM',
+        registration: existingReg,
+        waitingToken,
       });
     }
 
-    // Optional Email OTP check if enabled globally or per-exam
-    const otpRequired = Boolean(targetExam.require_otp || settings?.require_student_otp);
-    if (otpRequired) {
-      if (body.requestOtp) {
-        const otpCode = String(Math.floor(100000 + Math.random() * 900000));
-        const otpHash = await sha256Hex(`${student.id}:${targetExam.id}:${otpCode}`);
-        const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+    // Enforce max_capacity for new registrations
+    const { count: currentRegCount } = await supabase
+      .from('examination_registrations')
+      .select('id', { count: 'exact', head: true })
+      .eq('examination_id', exam.id)
+      .neq('admission_status', 'REJECTED');
 
-        await supabase.from('student_otps').insert({
-          student_id: student.id,
-          exam_id: targetExam.id,
-          otp_hash: otpHash,
-          expires_at: expiresAt,
-        });
-
-        await supabase.auth.signInWithOtp({
-          email: student.email,
-          options: { shouldCreateUser: false },
-        }).catch(() => null);
-
-        return jsonResponse({
-          otpRequired: true,
-          otpSent: true,
-          message: `Verification OTP sent to ${student.email}.`,
-        });
-      }
-
-      if (!body.otpCode) {
-        return jsonResponse({
-          otpRequired: true,
-          otpSent: false,
-          message: 'Email OTP verification is required for this assessment.',
-        });
-      }
-
-      const providedHash = await sha256Hex(`${student.id}:${targetExam.id}:${body.otpCode.trim()}`);
-      const { data: otpRow } = await supabase
-        .from('student_otps')
-        .select('*')
-        .eq('student_id', student.id)
-        .eq('exam_id', targetExam.id)
-        .eq('otp_hash', providedHash)
-        .is('consumed_at', null)
-        .gt('expires_at', new Date().toISOString())
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle();
-
-      if (!otpRow) {
-        return errorResponse('Invalid or expired OTP verification code.', 401, 'INVALID_OTP');
-      }
-
-      await supabase
-        .from('student_otps')
-        .update({ consumed_at: new Date().toISOString() })
-        .eq('id', otpRow.id);
+    if ((currentRegCount ?? 0) >= exam.max_capacity) {
+      return errorResponse('Maximum student capacity has been reached for this examination.', 403, 'CAPACITY_REACHED');
     }
 
-    // Update student name on roster if student entered their name
-    const effectiveName = name || student.full_name || registerNumber;
-    if (name && name !== student.full_name) {
-      await supabase
-        .from('student_roster')
-        .update({ full_name: name })
-        .eq('id', student.id);
+    // Upsert student record by normalized registration_number
+    const { data: student, error: studentErr } = await supabase
+      .from('students')
+      .upsert(
+        {
+          registration_number: registrationNumber,
+          full_name: fullName,
+          email,
+          last_device_info: deviceInfo,
+          last_browser_info: browserInfo,
+        },
+        { onConflict: 'registration_number' },
+      )
+      .select('*')
+      .single();
+
+    if (studentErr || !student) {
+      return errorResponse('Unable to register student profile.', 500, 'STUDENT_UPSERT_FAILED');
     }
 
-    // Create or refresh pending attempt
-    const nonce = crypto.randomUUID();
-    const tokenHash = await sha256Hex(nonce);
-    let targetAttempt = activeAttempt;
+    const { data: registration, error: regErr } = await supabase
+      .from('examination_registrations')
+      .insert({
+        examination_id: exam.id,
+        student_id: student.id,
+        registration_number: registrationNumber,
+        student_name: fullName,
+        student_email: email,
+        admission_status: 'WAITING',
+        device_info: deviceInfo,
+        browser_info: browserInfo,
+        user_agent: userAgent,
+      })
+      .select('*')
+      .single();
 
-    if (!targetAttempt) {
-      const nextNumber = (allAttempts[0]?.attempt_number ?? 0) + 1;
-      const { data: inserted, error: insErr } = await supabase
-        .from('exam_attempts')
-        .insert({
-          exam_id: targetExam.id,
-          student_id: student.id,
-          attempt_number: nextNumber,
-          status: 'pending',
-          session_token_hash: tokenHash,
-          user_agent: req.headers.get('user-agent') ?? null,
-        })
-        .select('*')
-        .single();
-
-      if (insErr || !inserted) {
-        return errorResponse('Could not initialize examination attempt.', 500, 'ATTEMPT_INIT_FAILED');
-      }
-      targetAttempt = inserted;
-    } else {
-      const { data: updated, error: updErr } = await supabase
-        .from('exam_attempts')
-        .update({ session_token_hash: tokenHash, last_activity_at: new Date().toISOString() })
-        .eq('id', targetAttempt.id)
-        .select('*')
-        .single();
-      if (updErr || !updated) {
-        return errorResponse('Could not refresh pending examination session.', 500, 'ATTEMPT_REFRESH_FAILED');
-      }
-      targetAttempt = updated;
+    if (regErr || !registration) {
+      return errorResponse('Duplicate registration or database error.', 409, 'DUPLICATE_REGISTRATION');
     }
 
-    const exp = Date.now() + (targetExam.duration_minutes + 240) * 60 * 1000;
-    const sessionToken = await signStudentToken({
-      attemptId: targetAttempt.id,
+    const waitingToken = await signToken({
+      kind: 'waiting',
+      registrationId: registration.id,
       studentId: student.id,
-      examId: targetExam.id,
-      nonce,
-      exp,
+      examId: exam.id,
+      exp: Date.now() + 1000 * 60 * 60 * 6,
     });
 
     return jsonResponse({
-      sessionToken,
-      attempt: {
-        id: targetAttempt.id,
-        status: targetAttempt.status,
-        attemptNumber: targetAttempt.attempt_number,
-      },
-      student: {
-        id: student.id,
-        fullName: effectiveName,
-        registerNumber: student.register_number,
-        email: student.email,
-        department: student.department,
-      },
-      exam: {
-        id: targetExam.id,
-        code: targetExam.code,
-        title: targetExam.title,
-        description: targetExam.description,
-        instructions: targetExam.instructions,
-        totalQuestions: targetExam.total_questions,
-        durationMinutes: targetExam.duration_minutes,
-        perQuestionSeconds: targetExam.per_question_seconds,
-        marksPerQuestion: Number(targetExam.marks_per_question),
-        negativeMarks: Number(targetExam.negative_marks),
-        fullscreenRequired: targetExam.fullscreen_required,
-        tabSwitchWarning: targetExam.tab_switch_warning,
-        autoLockOnViolation: targetExam.auto_lock_on_violation,
-        warningThreshold: targetExam.warning_threshold,
-        maxViolations: targetExam.max_violations,
-        autoSubmitOnTimeout: targetExam.auto_submit_on_timeout,
-        allowMarkForReview: targetExam.allow_mark_for_review,
-        showResultsImmediately: targetExam.show_results_immediately,
-      },
+      flowState: 'WAITING_ROOM',
+      registration,
+      waitingToken,
     });
   } catch (err) {
-    console.error('student-verify error:', err);
-    return errorResponse('Internal verification error.', 500, 'SERVER_ERROR');
+    return errorResponse(err instanceof Error ? err.message : 'Unexpected server error', 500, 'INTERNAL_ERROR');
   }
 });

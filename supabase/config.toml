@@ -1,0 +1,25 @@
+project_id = "formguard"
+
+[functions.student-exam-info]
+verify_jwt = false
+
+[functions.student-verify]
+verify_jwt = false
+
+[functions.student-waiting-status]
+verify_jwt = false
+
+[functions.student-start-exam]
+verify_jwt = false
+
+[functions.student-save-answer]
+verify_jwt = false
+
+[functions.student-security-event]
+verify_jwt = false
+
+[functions.student-submit-exam]
+verify_jwt = false
+
+[functions.student-get-result]
+verify_jwt = false

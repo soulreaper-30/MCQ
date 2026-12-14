@@ -1,14 +1,6 @@
 import { corsHeaders, errorResponse, jsonResponse } from '../_shared/cors.ts';
-import { createServiceClient, sha256Hex, verifyStudentToken } from '../_shared/token.ts';
-
-interface SubmitExamRequest {
-  reason?: 'manual' | 'timeout';
-  answers?: Array<{
-    questionId: string;
-    selectedOptionId: string | null;
-    isMarkedForReview?: boolean;
-  }>;
-}
+import { scoreAttemptAndPersist } from '../_shared/scoring.ts';
+import { createServiceClient, verifyToken } from '../_shared/token.ts';
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
@@ -20,82 +12,137 @@ Deno.serve(async (req) => {
 
   try {
     const token = req.headers.get('x-exam-session') ?? '';
-    const session = await verifyStudentToken(token);
+    const session = await verifyToken(token, 'exam');
     if (!session) {
-      return errorResponse('Invalid or expired session token.', 401, 'INVALID_SESSION');
+      return errorResponse('Invalid or expired examination session.', 401, 'INVALID_SESSION');
     }
 
-    const body = (await req.json().catch(() => ({}))) as SubmitExamRequest;
+    const body = await req.json().catch(() => ({}));
+    const autoSubmit = Boolean(body.autoSubmit);
     const supabase = createServiceClient();
 
-    const { data: attempt } = await supabase
-      .from('exam_attempts')
+    const { data: attempt, error: attemptErr } = await supabase
+      .from('examination_attempts')
       .select('*')
       .eq('id', session.attemptId)
       .single();
 
-    if (!attempt) {
+    if (attemptErr || !attempt) {
       return errorResponse('Attempt not found.', 404, 'ATTEMPT_NOT_FOUND');
     }
 
-    const expectedHash = await sha256Hex(session.nonce);
-    if (attempt.session_token_hash !== expectedHash) {
-      return errorResponse('Session token mismatch.', 401, 'SESSION_MISMATCH');
+    const { data: settings } = await supabase
+      .from('examination_settings')
+      .select('publish_results_immediately, results_published, zero_score_on_termination')
+      .eq('examination_id', attempt.examination_id)
+      .maybeSingle();
+
+    if (attempt.status === 'TERMINATED') {
+      return errorResponse(
+        'Your examination was terminated and cannot be submitted.',
+        409,
+        'ATTEMPT_TERMINATED',
+        { terminated: true, terminationReason: attempt.termination_reason },
+      );
     }
 
-    if (attempt.status === 'in_progress' && Array.isArray(body.answers) && body.answers.length > 0) {
-      const allowedIds = new Set((attempt.question_order as string[]) ?? []);
-      const validRows = body.answers
-        .filter((a) => allowedIds.has(a.questionId))
-        .map((a) => ({
-          attempt_id: attempt.id,
-          question_id: a.questionId,
-          selected_option_id: a.selectedOptionId,
-          is_marked_for_review: Boolean(a.isMarkedForReview),
-          answered_at: new Date().toISOString(),
-        }));
+    // Idempotent duplicate submission protection
+    if (attempt.status === 'SUBMITTED' || attempt.status === 'AUTO_SUBMITTED') {
+      const { data: existingResult } = await supabase
+        .from('examination_results')
+        .select('*')
+        .eq('attempt_id', attempt.id)
+        .maybeSingle();
 
-      if (validRows.length > 0) {
-        await supabase
-          .from('student_answers')
-          .upsert(validRows, { onConflict: 'attempt_id,question_id' });
+      const showScore = Boolean(settings?.publish_results_immediately || settings?.results_published);
+      return jsonResponse({
+        submitted: true,
+        alreadySubmitted: true,
+        attemptStatus: attempt.status,
+        submittedAt: attempt.submitted_at,
+        resultsPublished: showScore,
+        result: showScore ? existingResult : null,
+      });
+    }
+
+    // On manual submit, verify all required questions have an answer
+    if (!autoSubmit) {
+      const { data: requiredQs } = await supabase
+        .from('questions')
+        .select('id')
+        .eq('examination_id', attempt.examination_id)
+        .eq('is_required', true);
+
+      if ((requiredQs ?? []).length > 0) {
+        const { data: saved } = await supabase
+          .from('student_responses')
+          .select('question_id, selected_option_id')
+          .eq('attempt_id', attempt.id);
+
+        const answeredSet = new Set(
+          (saved ?? []).filter((r) => r.selected_option_id !== null).map((r) => r.question_id),
+        );
+        const missingIds = (requiredQs ?? []).filter((q) => !answeredSet.has(q.id)).map((q) => q.id);
+        if (missingIds.length > 0) {
+          return errorResponse(
+            `Please answer all required questions before submitting (${missingIds.length} remaining).`,
+            400,
+            'REQUIRED_QUESTIONS_MISSING',
+            { missingQuestionIds: missingIds },
+          );
+        }
       }
     }
 
-    const finalStatus = body.reason === 'timeout' ? 'expired' : 'completed';
-    const { data: result, error: gradeErr } = await supabase.rpc('grade_and_finalize_attempt', {
-      p_attempt_id: attempt.id,
-      p_final_status: finalStatus,
-      p_lock_reason: body.reason === 'timeout' ? 'Automatic submission on timer expiry' : null,
-    });
+    const submittedAt = new Date().toISOString();
+    const finalStatus = autoSubmit ? 'AUTO_SUBMITTED' : 'SUBMITTED';
 
-    if (gradeErr || !result) {
-      console.error('grade_and_finalize_attempt error:', gradeErr);
-      return errorResponse('Failed to finalize and grade examination.', 500, 'GRADE_FAILED');
+    const { data: updatedAttempt } = await supabase
+      .from('examination_attempts')
+      .update({
+        status: finalStatus,
+        submitted_at: submittedAt,
+      })
+      .eq('id', attempt.id)
+      .eq('status', 'IN_PROGRESS')
+      .select('*')
+      .maybeSingle();
+
+    if (!updatedAttempt) {
+      return errorResponse('Concurrent submission or termination detected.', 409, 'CONCURRENT_STATE_CHANGE');
     }
 
-    const { data: student } = await supabase
-      .from('student_roster')
-      .select('full_name, register_number, email, department')
-      .eq('id', attempt.student_id)
-      .single();
+    await supabase.from('security_events').insert({
+      examination_id: attempt.examination_id,
+      student_id: attempt.student_id,
+      attempt_id: attempt.id,
+      event_type: autoSubmit ? 'SESSION_EXPIRED' : 'EXAM_SUBMITTED',
+      metadata: { autoSubmit },
+      enforcement_outcome: 'LOGGED',
+      server_timestamp: submittedAt,
+    });
+
+    const result = await scoreAttemptAndPersist(supabase, {
+      attemptId: attempt.id,
+      examinationId: attempt.examination_id,
+      studentId: attempt.student_id,
+      registrationId: attempt.registration_id,
+      attemptStatus: finalStatus,
+      terminationReason: null,
+      zeroScoreOnTermination: settings?.zero_score_on_termination ?? true,
+    });
+
+    const showScore = Boolean(settings?.publish_results_immediately || settings?.results_published);
 
     return jsonResponse({
-      attemptId: attempt.id,
-      status: result.status,
-      isReleased: result.is_released,
-      student,
-      result: result.is_released
-        ? result
-        : {
-            attempt_id: result.attempt_id,
-            status: result.status,
-            is_released: false,
-            submitted_at: result.submitted_at,
-          },
+      submitted: true,
+      alreadySubmitted: false,
+      attemptStatus: finalStatus,
+      submittedAt,
+      resultsPublished: showScore,
+      result: showScore ? result : null,
     });
   } catch (err) {
-    console.error('student-submit-exam error:', err);
-    return errorResponse('Internal error submitting examination.', 500, 'SERVER_ERROR');
+    return errorResponse(err instanceof Error ? err.message : 'Unexpected server error', 500, 'INTERNAL_ERROR');
   }
 });

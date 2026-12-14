@@ -1,7 +1,7 @@
 export const corsHeaders: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-exam-session',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-exam-session, x-waiting-session',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
 };
 
 export function jsonResponse(data: unknown, status = 200): Response {
@@ -11,6 +11,6 @@ export function jsonResponse(data: unknown, status = 200): Response {
   });
 }
 
-export function errorResponse(message: string, status = 400, code?: string): Response {
-  return jsonResponse({ error: message, code: code ?? 'BAD_REQUEST' }, status);
+export function errorResponse(message: string, status = 400, code = 'BAD_REQUEST', extra?: Record<string, unknown>): Response {
+  return jsonResponse({ error: message, code, ...(extra ?? {}) }, status);
 }

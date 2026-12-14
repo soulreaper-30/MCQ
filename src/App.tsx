@@ -1,41 +1,36 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
-import { AdminAuthProvider } from './contexts/AdminAuthContext';
 import { AdminProtectedRoute } from './components/admin/AdminProtectedRoute';
-import { StartWindow } from './pages/StartWindow';
-import { ActiveTestWindow } from './pages/ActiveTestWindow';
-import { ResultScreen } from './pages/ResultScreen';
-import { AdminLogin } from './pages/AdminLogin';
+import { AdminAuthProvider } from './contexts/AdminAuthContext';
 import { AdminDashboard } from './pages/AdminDashboard';
+import { AdminLogin } from './pages/AdminLogin';
+import { LandingPage } from './pages/LandingPage';
+import { StudentPortal } from './pages/StudentPortal';
 
-const rawBase = import.meta.env.BASE_URL || '/';
-const routerBasename = rawBase === '/' ? '/' : rawBase.replace(/\/+$/, '');
-
-export function App() {
+export function AppRoutes() {
   return (
-    <AdminAuthProvider>
-      <BrowserRouter basename={routerBasename}>
-        <Routes>
-          {/* 5 Primary Reference Screens */}
-          <Route path="/" element={<StartWindow />} />
-          <Route path="/exam" element={<ActiveTestWindow />} />
-          <Route path="/exam/:id" element={<ActiveTestWindow />} />
-          <Route path="/result" element={<ResultScreen />} />
-          <Route path="/result/:id" element={<ResultScreen />} />
-          <Route path="/admin/login" element={<AdminLogin />} />
-          <Route
-            path="/admin/dashboard"
-            element={
-              <AdminProtectedRoute>
-                <AdminDashboard />
-              </AdminProtectedRoute>
-            }
-          />
-
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
-      </BrowserRouter>
-    </AdminAuthProvider>
+    <Routes>
+      <Route path="/" element={<LandingPage />} />
+      <Route path="/exam/:examId" element={<StudentPortal />} />
+      <Route path="/admin/login" element={<AdminLogin />} />
+      <Route
+        path="/admin"
+        element={
+          <AdminProtectedRoute>
+            <AdminDashboard />
+          </AdminProtectedRoute>
+        }
+      />
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
   );
 }
 
-export default App;
+export default function App() {
+  return (
+    <BrowserRouter>
+      <AdminAuthProvider>
+        <AppRoutes />
+      </AdminAuthProvider>
+    </BrowserRouter>
+  );
+}

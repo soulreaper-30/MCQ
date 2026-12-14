@@ -1,14 +1,5 @@
 import { corsHeaders, errorResponse, jsonResponse } from '../_shared/cors.ts';
-import { createServiceClient, sha256Hex, verifyStudentToken } from '../_shared/token.ts';
-
-function shuffleArray<T>(items: T[]): T[] {
-  const arr = [...items];
-  for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [arr[i], arr[j]] = [arr[j], arr[i]];
-  }
-  return arr;
-}
+import { createServiceClient, cryptoShuffle, sha256Hex, signToken, verifyToken } from '../_shared/token.ts';
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
@@ -19,218 +10,272 @@ Deno.serve(async (req) => {
   }
 
   try {
-    const token = req.headers.get('x-exam-session') ?? '';
-    const session = await verifyStudentToken(token);
-    if (!session) {
-      return errorResponse('Invalid or expired examination session token.', 401, 'INVALID_SESSION');
+    const waitingToken = req.headers.get('x-waiting-session') ?? '';
+    const waiting = await verifyToken(waitingToken, 'waiting');
+    if (!waiting) {
+      return errorResponse('Unauthorized: Valid waiting room verification required.', 401, 'UNAUTHORIZED');
     }
 
     const body = await req.json().catch(() => ({}));
-    const acknowledged = Boolean(body?.acknowledged);
+    const deviceInfo = body.deviceInfo ? String(body.deviceInfo).slice(0, 200) : null;
+    const browserInfo = body.browserInfo ? String(body.browserInfo).slice(0, 200) : null;
 
     const supabase = createServiceClient();
 
-    const { data: attempt, error: attErr } = await supabase
-      .from('exam_attempts')
-      .select('*')
-      .eq('id', session.attemptId)
-      .single();
-
-    if (attErr || !attempt) {
-      return errorResponse('Examination attempt not found.', 404, 'ATTEMPT_NOT_FOUND');
-    }
-
-    const expectedHash = await sha256Hex(session.nonce);
-    if (attempt.session_token_hash !== expectedHash) {
-      return errorResponse('Session token superseded by another session.', 401, 'SESSION_MISMATCH');
-    }
-
-    const { data: exam } = await supabase
+    const { data: exam, error: examErr } = await supabase
       .from('examinations')
       .select('*')
-      .eq('id', attempt.exam_id)
+      .eq('id', waiting.examId)
       .single();
 
-    if (!exam || !exam.is_active) {
-      return errorResponse('This examination is no longer active.', 403, 'EXAM_INACTIVE');
+    if (examErr || !exam) {
+      return errorResponse('Examination not found.', 404, 'EXAM_NOT_FOUND');
     }
 
-    // If already finished, inform client
-    if (attempt.status === 'completed' || attempt.status === 'auto_locked' || attempt.status === 'expired') {
-      return jsonResponse({
-        alreadyFinished: true,
-        status: attempt.status,
-        attemptId: attempt.id,
-      }, 409);
+    if (!exam.is_available || !['published', 'active', 'admission_closed'].includes(exam.status)) {
+      return errorResponse('This examination is currently closed or paused.', 403, 'EXAM_NOT_ACTIVE');
     }
 
-    let currentAttempt = attempt;
+    const { data: settings } = await supabase
+      .from('examination_settings')
+      .select('*')
+      .eq('examination_id', exam.id)
+      .maybeSingle();
 
-    // Transition pending -> in_progress on explicit start
-    if (currentAttempt.status === 'pending') {
-      if (!acknowledged) {
-        return errorResponse('You must acknowledge all examination instructions before starting.', 400, 'INSTRUCTIONS_NOT_ACKNOWLEDGED');
+    const { data: reg, error: regErr } = await supabase
+      .from('examination_registrations')
+      .select('*')
+      .eq('id', waiting.registrationId)
+      .single();
+
+    if (regErr || !reg) {
+      return errorResponse('Registration not found.', 404, 'REGISTRATION_NOT_FOUND');
+    }
+
+    // Check if an un-archived attempt already exists (recovery vs locked)
+    let { data: attempt } = await supabase
+      .from('examination_attempts')
+      .select('*')
+      .eq('registration_id', reg.id)
+      .eq('is_reset_archived', false)
+      .maybeSingle();
+
+    if (attempt) {
+      if (attempt.status === 'TERMINATED') {
+        return errorResponse(
+          'Your examination has been terminated and locked.',
+          403,
+          'ATTEMPT_TERMINATED',
+          { terminationReason: attempt.termination_reason },
+        );
+      }
+      if (attempt.status === 'SUBMITTED' || attempt.status === 'AUTO_SUBMITTED') {
+        return errorResponse('You have already submitted this examination.', 409, 'ALREADY_SUBMITTED');
+      }
+    } else {
+      // Must have APPROVED registration and valid non-expired ISSUED single-use authorization
+      if (reg.admission_status !== 'APPROVED') {
+        return errorResponse(
+          'Administrator approval is required before starting this examination.',
+          403,
+          'ADMISSION_NOT_APPROVED',
+        );
       }
 
-      const { data: rawQuestions, error: qErr } = await supabase
+      const { data: authRow } = await supabase
+        .from('admission_authorizations')
+        .select('*')
+        .eq('registration_id', reg.id)
+        .eq('status', 'ISSUED')
+        .order('issued_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (!authRow) {
+        return errorResponse('No valid single-use admission authorization found.', 403, 'NO_AUTHORIZATION');
+      }
+
+      if (new Date(authRow.expires_at).getTime() <= Date.now()) {
+        await supabase.from('admission_authorizations').update({ status: 'EXPIRED' }).eq('id', authRow.id);
+        await supabase.from('examination_registrations').update({ admission_status: 'EXPIRED' }).eq('id', reg.id);
+        return errorResponse('Your admission authorization has expired. Contact the administrator.', 403, 'AUTHORIZATION_EXPIRED');
+      }
+
+      // Atomically consume single-use authorization
+      const { data: consumedAuth, error: consumeErr } = await supabase
+        .from('admission_authorizations')
+        .update({ status: 'CONSUMED', consumed_at: new Date().toISOString() })
+        .eq('id', authRow.id)
+        .eq('status', 'ISSUED')
+        .select('id')
+        .single();
+
+      if (consumeErr || !consumedAuth) {
+        return errorResponse('Admission authorization was already used or revoked.', 409, 'AUTHORIZATION_CONSUMED');
+      }
+
+      // Load questions & options to compute randomized order
+      const { data: rawQuestions } = await supabase
         .from('questions')
-        .select('id, question_text, options, marks, topic, difficulty, display_order')
-        .eq('exam_id', exam.id)
-        .eq('is_active', true)
-        .order('display_order', { ascending: true });
+        .select('id, section_id, sort_order')
+        .eq('examination_id', exam.id)
+        .order('sort_order', { ascending: true });
 
-      if (qErr || !rawQuestions || rawQuestions.length === 0) {
-        return errorResponse('No active questions are configured for this examination.', 400, 'NO_QUESTIONS');
-      }
+      const orderedQs = settings?.randomize_questions
+        ? cryptoShuffle(rawQuestions ?? [])
+        : (rawQuestions ?? []);
 
-      const ordered = exam.randomize_questions
-        ? shuffleArray(rawQuestions)
-        : rawQuestions;
-      const selectedQuestions = ordered.slice(0, exam.total_questions);
+      const qIds = orderedQs.map((q) => q.id);
+      const { data: rawOptions } = qIds.length
+        ? await supabase
+            .from('question_options')
+            .select('id, question_id, sort_order')
+            .in('question_id', qIds)
+            .order('sort_order', { ascending: true })
+        : { data: [] };
 
-      const questionOrder = selectedQuestions.map((q) => q.id);
-      const optionOrder: Record<string, string[]> = {};
-
-      for (const q of selectedQuestions) {
-        const opts = Array.isArray(q.options) ? q.options : [];
-        const optIds = opts.map((o: { id: string }) => o.id);
-        optionOrder[q.id] = exam.randomize_options ? shuffleArray(optIds) : optIds;
+      const optionOrders: Record<string, string[]> = {};
+      for (const qId of qIds) {
+        const opts = (rawOptions ?? []).filter((o) => o.question_id === qId);
+        const arranged = settings?.randomize_options ? cryptoShuffle(opts) : opts;
+        optionOrders[qId] = arranged.map((o) => o.id);
       }
 
       const startedAt = new Date();
-      const serverDeadline = new Date(startedAt.getTime() + exam.duration_minutes * 60 * 1000);
+      let deadlineMs = startedAt.getTime() + exam.duration_minutes * 60 * 1000;
+      if (exam.end_time) {
+        deadlineMs = Math.min(deadlineMs, new Date(exam.end_time).getTime());
+      }
+      const deadlineAt = new Date(deadlineMs);
 
-      const { data: startedAttempt, error: startErr } = await supabase
-        .from('exam_attempts')
-        .update({
-          status: 'in_progress',
-          question_order: questionOrder,
-          option_order: optionOrder,
-          current_question_index: 0,
+      const nonce = crypto.randomUUID();
+      const nonceHash = await sha256Hex(nonce);
+
+      const { count: archivedCount } = await supabase
+        .from('examination_attempts')
+        .select('id', { count: 'exact', head: true })
+        .eq('registration_id', reg.id);
+
+      const { data: createdAttempt, error: createErr } = await supabase
+        .from('examination_attempts')
+        .insert({
+          examination_id: exam.id,
+          registration_id: reg.id,
+          student_id: reg.student_id,
+          authorization_id: consumedAuth.id,
+          attempt_number: (archivedCount ?? 0) + 1,
+          status: 'IN_PROGRESS',
           started_at: startedAt.toISOString(),
-          server_deadline_at: serverDeadline.toISOString(),
-          question_started_at: startedAt.toISOString(),
-          last_activity_at: startedAt.toISOString(),
+          deadline_at: deadlineAt.toISOString(),
+          question_order: qIds,
+          option_orders: optionOrders,
+          session_nonce_hash: nonceHash,
+          device_info: deviceInfo ?? reg.device_info,
+          browser_info: browserInfo ?? reg.browser_info,
         })
-        .eq('id', currentAttempt.id)
-        .eq('status', 'pending')
         .select('*')
         .single();
 
-      if (startErr || !startedAttempt) {
-        return errorResponse('Failed to start examination session.', 500, 'START_FAILED');
+      if (createErr || !createdAttempt) {
+        return errorResponse('Unable to initialize examination attempt.', 500, 'ATTEMPT_CREATE_FAILED');
       }
-      currentAttempt = startedAttempt;
-    } else {
-      // Resuming after accidental reload: check if server deadline already elapsed
-      if (
-        currentAttempt.server_deadline_at &&
-        Date.now() >= new Date(currentAttempt.server_deadline_at).getTime()
-      ) {
-        const { data: finalized } = await supabase.rpc('grade_and_finalize_attempt', {
-          p_attempt_id: currentAttempt.id,
-          p_final_status: 'expired',
-          p_lock_reason: 'Examination deadline expired',
-        });
-        return jsonResponse({
-          alreadyFinished: true,
-          status: 'expired',
-          attemptId: currentAttempt.id,
-          result: finalized,
-        }, 409);
-      }
-
-      await supabase
-        .from('exam_attempts')
-        .update({ last_activity_at: new Date().toISOString() })
-        .eq('id', currentAttempt.id);
+      attempt = createdAttempt;
     }
 
-    // Fetch sanitized questions in exact saved question_order (NEVER selecting answer keys!)
-    const qIds = (currentAttempt.question_order as string[]) ?? [];
-    const { data: dbQuestions } = await supabase
+    // Issue fresh exam session token bound to attempt
+    const newNonce = crypto.randomUUID();
+    await supabase
+      .from('examination_attempts')
+      .update({
+        session_nonce_hash: await sha256Hex(newNonce),
+        last_activity_at: new Date().toISOString(),
+      })
+      .eq('id', attempt.id);
+
+    const sessionToken = await signToken({
+      kind: 'exam',
+      attemptId: attempt.id,
+      registrationId: reg.id,
+      studentId: reg.student_id,
+      examId: exam.id,
+      nonce: newNonce,
+      exp: new Date(attempt.deadline_at).getTime() + 1000 * 60 * 15,
+    });
+
+    // Fetch sections, sanitized questions, sanitized options (NO is_correct!), and saved responses
+    const { data: sections } = await supabase
+      .from('question_sections')
+      .select('id, title, description, sort_order')
+      .eq('examination_id', exam.id)
+      .order('sort_order', { ascending: true });
+
+    const { data: questions } = await supabase
       .from('questions')
-      .select('id, question_text, options, marks, topic, difficulty')
-      .in('id', qIds);
+      .select('id, section_id, question_text, description, image_url, marks, negative_marks, is_required, sort_order')
+      .eq('examination_id', exam.id);
 
-    const qMap = new Map((dbQuestions ?? []).map((q) => [q.id, q]));
-    const optOrderMap = (currentAttempt.option_order as Record<string, string[]>) ?? {};
+    const qIds = (questions ?? []).map((q) => q.id);
+    const { data: options } = qIds.length
+      ? await supabase
+          .from('question_options')
+          .select('id, question_id, option_label, option_text, sort_order')
+          .in('question_id', qIds)
+      : { data: [] };
 
-    const sanitizedQuestions = qIds
+    const { data: savedResponses } = await supabase
+      .from('student_responses')
+      .select('question_id, selected_option_id, saved_at')
+      .eq('attempt_id', attempt.id);
+
+    // Arrange questions & options according to attempt's stored randomization
+    const qMap = new Map((questions ?? []).map((q) => [q.id, q]));
+    const optMap = new Map((options ?? []).map((o) => [o.id, o]));
+    const storedQOrder = Array.isArray(attempt.question_order) ? (attempt.question_order as string[]) : qIds;
+    const storedOptOrders = (attempt.option_orders ?? {}) as Record<string, string[]>;
+
+    const arrangedQuestions = storedQOrder
       .map((id) => qMap.get(id))
       .filter((q): q is NonNullable<typeof q> => Boolean(q))
       .map((q) => {
-        const rawOpts = (q.options as Array<{ id: string; text: string }>) ?? [];
-        const optMap = new Map(rawOpts.map((o) => [o.id, o]));
-        const orderedIds = optOrderMap[q.id] ?? rawOpts.map((o) => o.id);
-        const orderedOptions = orderedIds
-          .map((oid) => optMap.get(oid))
-          .filter((o): o is { id: string; text: string } => Boolean(o));
-
+        const orderIds = storedOptOrders[q.id] ?? [];
+        const qOpts = orderIds.length
+          ? orderIds.map((oid) => optMap.get(oid)).filter((o): o is NonNullable<typeof o> => Boolean(o))
+          : (options ?? []).filter((o) => o.question_id === q.id);
         return {
-          id: q.id,
-          questionText: q.question_text,
-          options: orderedOptions,
-          marks: Number(q.marks),
-          topic: q.topic,
+          ...q,
+          options: qOpts,
         };
       });
 
-    // Fetch existing saved answers for resume recovery
-    const { data: savedAnswers } = await supabase
-      .from('student_answers')
-      .select('question_id, selected_option_id, is_marked_for_review, time_spent_seconds')
-      .eq('attempt_id', currentAttempt.id);
-
-    const { data: student } = await supabase
-      .from('student_roster')
-      .select('id, full_name, register_number, email, department')
-      .eq('id', currentAttempt.student_id)
-      .single();
-
     return jsonResponse({
-      serverNow: new Date().toISOString(),
+      sessionToken,
       attempt: {
-        id: currentAttempt.id,
-        status: currentAttempt.status,
-        startedAt: currentAttempt.started_at,
-        serverDeadlineAt: currentAttempt.server_deadline_at,
-        questionStartedAt: currentAttempt.question_started_at,
-        currentQuestionIndex: currentAttempt.current_question_index,
-        violationCount: currentAttempt.violation_count,
+        id: attempt.id,
+        status: attempt.status,
+        started_at: attempt.started_at,
+        deadline_at: attempt.deadline_at,
+        attempt_number: attempt.attempt_number,
       },
-      student: student
-        ? {
-            id: student.id,
-            fullName: student.full_name,
-            registerNumber: student.register_number,
-            email: student.email,
-            department: student.department,
-          }
-        : null,
-      exam: {
+      student: {
+        id: reg.student_id,
+        full_name: reg.student_name,
+        registration_number: reg.registration_number,
+        email: reg.student_email,
+      },
+      examination: {
         id: exam.id,
-        code: exam.code,
         title: exam.title,
-        totalQuestions: sanitizedQuestions.length,
-        durationMinutes: exam.duration_minutes,
-        perQuestionSeconds: exam.per_question_seconds,
-        marksPerQuestion: Number(exam.marks_per_question),
-        negativeMarks: Number(exam.negative_marks),
-        fullscreenRequired: exam.fullscreen_required,
-        tabSwitchWarning: exam.tab_switch_warning,
-        autoLockOnViolation: exam.auto_lock_on_violation,
-        warningThreshold: exam.warning_threshold,
-        maxViolations: exam.max_violations,
-        autoSubmitOnTimeout: exam.auto_submit_on_timeout,
-        allowMarkForReview: exam.allow_mark_for_review,
-        showResultsImmediately: exam.show_results_immediately,
+        description: exam.description,
+        instructions: exam.instructions,
+        duration_minutes: exam.duration_minutes,
+        settings,
       },
-      questions: sanitizedQuestions,
-      savedAnswers: savedAnswers ?? [],
+      sections: sections ?? [],
+      questions: arrangedQuestions,
+      savedResponses: savedResponses ?? [],
+      serverNow: new Date().toISOString(),
     });
   } catch (err) {
-    console.error('student-start-exam error:', err);
-    return errorResponse('Unable to load examination session.', 500, 'SERVER_ERROR');
+    return errorResponse(err instanceof Error ? err.message : 'Unexpected server error', 500, 'INTERNAL_ERROR');
   }
 });

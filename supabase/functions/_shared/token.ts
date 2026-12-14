@@ -1,12 +1,24 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.4';
 
-export interface StudentSessionPayload {
+export interface WaitingSessionPayload {
+  kind: 'waiting';
+  registrationId: string;
+  studentId: string;
+  examId: string;
+  exp: number;
+}
+
+export interface StudentExamSessionPayload {
+  kind: 'exam';
   attemptId: string;
+  registrationId: string;
   studentId: string;
   examId: string;
   nonce: string;
   exp: number;
 }
+
+type TokenPayload = WaitingSessionPayload | StudentExamSessionPayload;
 
 function toBase64Url(bytes: Uint8Array): string {
   let binary = '';
@@ -27,11 +39,9 @@ function fromBase64Url(str: string): Uint8Array {
 }
 
 function getSigningSecret(): string {
-  const secret =
-    Deno.env.get('EXAM_SESSION_SECRET') ??
-    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  const secret = Deno.env.get('EXAM_SESSION_SECRET') ?? Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
   if (!secret) {
-    throw new Error('Missing server signing secret');
+    throw new Error('Missing server signing secret (EXAM_SESSION_SECRET)');
   }
   return secret;
 }
@@ -53,16 +63,14 @@ export async function sha256Hex(value: string): Promise<string> {
     .join('');
 }
 
-export async function signStudentToken(payload: StudentSessionPayload): Promise<string> {
+export async function signToken(payload: TokenPayload): Promise<string> {
   const key = await importHmacKey(getSigningSecret());
   const body = toBase64Url(new TextEncoder().encode(JSON.stringify(payload)));
-  const sig = new Uint8Array(
-    await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(body)),
-  );
+  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(body)));
   return `${body}.${toBase64Url(sig)}`;
 }
 
-export async function verifyStudentToken(token: string): Promise<StudentSessionPayload | null> {
+export async function verifyToken<T extends TokenPayload>(token: string, expectedKind: T['kind']): Promise<T | null> {
   try {
     const parts = token.split('.');
     if (parts.length !== 2) return null;
@@ -75,13 +83,24 @@ export async function verifyStudentToken(token: string): Promise<StudentSessionP
       new TextEncoder().encode(body),
     );
     if (!valid) return null;
-    const parsed = JSON.parse(new TextDecoder().decode(fromBase64Url(body))) as StudentSessionPayload;
-    if (!parsed.attemptId || !parsed.studentId || !parsed.examId || !parsed.nonce) return null;
+    const parsed = JSON.parse(new TextDecoder().decode(fromBase64Url(body))) as T;
+    if (parsed.kind !== expectedKind) return null;
     if (typeof parsed.exp !== 'number' || Date.now() > parsed.exp) return null;
     return parsed;
   } catch {
     return null;
   }
+}
+
+export function cryptoShuffle<T>(items: T[]): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const buf = new Uint32Array(1);
+    crypto.getRandomValues(buf);
+    const j = buf[0] % (i + 1);
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
 }
 
 export function createServiceClient() {

@@ -1,0 +1,191 @@
+import { corsHeaders, errorResponse, jsonResponse } from '../_shared/cors.ts';
+import { scoreAttemptAndPersist } from '../_shared/scoring.ts';
+import { createServiceClient, verifyToken } from '../_shared/token.ts';
+
+const ALLOWED_EVENTS = new Set([
+  'TAB_SWITCH',
+  'PAGE_HIDDEN',
+  'COPY_ATTEMPT',
+  'CUT_ATTEMPT',
+  'PASTE_ATTEMPT',
+  'RESTRICTED_SHORTCUT',
+  'FULLSCREEN_EXIT',
+  'NETWORK_DISCONNECTED',
+  'NETWORK_RECONNECTED',
+  'SESSION_EXPIRED',
+  'EXAM_SUBMITTED',
+  'EXAM_TERMINATED',
+]);
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') {
+    return new Response('ok', { headers: corsHeaders });
+  }
+  if (req.method !== 'POST') {
+    return errorResponse('Method not allowed', 405, 'METHOD_NOT_ALLOWED');
+  }
+
+  try {
+    const token = req.headers.get('x-exam-session') ?? '';
+    const session = await verifyToken(token, 'exam');
+    if (!session) {
+      return errorResponse('Invalid or expired examination session.', 401, 'INVALID_SESSION');
+    }
+
+    const body = await req.json();
+    const events: Array<{
+      eventType: string;
+      questionId?: string | null;
+      elapsedSeconds?: number | null;
+      metadata?: Record<string, unknown>;
+      terminate?: boolean;
+      terminationReason?: string;
+    }> = Array.isArray(body.events) ? body.events : [body];
+
+    const supabase = createServiceClient();
+
+    const { data: attempt, error: attemptErr } = await supabase
+      .from('examination_attempts')
+      .select('*')
+      .eq('id', session.attemptId)
+      .single();
+
+    if (attemptErr || !attempt) {
+      return errorResponse('Attempt not found.', 404, 'ATTEMPT_NOT_FOUND');
+    }
+
+    const { data: settings } = await supabase
+      .from('examination_settings')
+      .select('fullscreen_policy, paste_policy, zero_score_on_termination')
+      .eq('examination_id', attempt.examination_id)
+      .maybeSingle();
+
+    const serverTimestamp = new Date().toISOString();
+    let shouldTerminate = false;
+    let terminationReason = 'Examination security violation.';
+
+    const eventRows = [];
+    for (const ev of events) {
+      if (!ALLOWED_EVENTS.has(ev.eventType)) continue;
+
+      let outcome: 'LOGGED' | 'BLOCKED' | 'WARNED' | 'TERMINATED' = 'LOGGED';
+
+      if (ev.eventType === 'TAB_SWITCH' || ev.eventType === 'PAGE_HIDDEN') {
+        shouldTerminate = true;
+        outcome = 'TERMINATED';
+        terminationReason = ev.terminationReason || 'Tab switch / hidden page detected.';
+      } else if (ev.eventType === 'COPY_ATTEMPT') {
+        shouldTerminate = true;
+        outcome = 'TERMINATED';
+        terminationReason = ev.terminationReason || 'Copy attempt detected.';
+      } else if (ev.eventType === 'CUT_ATTEMPT') {
+        shouldTerminate = true;
+        outcome = 'TERMINATED';
+        terminationReason = ev.terminationReason || 'Cut attempt detected.';
+      } else if (ev.eventType === 'PASTE_ATTEMPT') {
+        const policy = settings?.paste_policy ?? 'log_only';
+        if (policy === 'terminate') {
+          shouldTerminate = true;
+          outcome = 'TERMINATED';
+          terminationReason = 'Paste attempt violated examination policy.';
+        } else if (policy === 'block_and_log') {
+          outcome = 'BLOCKED';
+        }
+      } else if (ev.eventType === 'FULLSCREEN_EXIT') {
+        const policy = settings?.fullscreen_policy ?? 'log_only';
+        if (policy === 'terminate') {
+          shouldTerminate = true;
+          outcome = 'TERMINATED';
+          terminationReason = 'Exited mandatory fullscreen examination mode.';
+        } else if (policy === 'warn') {
+          outcome = 'WARNED';
+        }
+      } else if (ev.eventType === 'RESTRICTED_SHORTCUT') {
+        outcome = 'BLOCKED';
+      }
+
+      if (ev.terminate) {
+        shouldTerminate = true;
+        outcome = 'TERMINATED';
+        if (ev.terminationReason) terminationReason = ev.terminationReason;
+      }
+
+      eventRows.push({
+        examination_id: attempt.examination_id,
+        student_id: attempt.student_id,
+        attempt_id: attempt.id,
+        event_type: ev.eventType,
+        question_id: ev.questionId ?? null,
+        elapsed_seconds: typeof ev.elapsedSeconds === 'number' ? Math.max(0, Math.floor(ev.elapsedSeconds)) : null,
+        metadata: ev.metadata ?? {},
+        enforcement_outcome: outcome,
+        server_timestamp: serverTimestamp,
+      });
+    }
+
+    if (eventRows.length > 0) {
+      await supabase.from('security_events').insert(eventRows);
+    }
+
+    // Idempotent termination check: only terminate if still IN_PROGRESS
+    if (attempt.status === 'TERMINATED') {
+      return jsonResponse({
+        terminated: true,
+        alreadyTerminated: true,
+        terminationReason: attempt.termination_reason,
+        serverTimestamp,
+      });
+    }
+
+    if (shouldTerminate && attempt.status === 'IN_PROGRESS') {
+      const { data: lockedAttempt } = await supabase
+        .from('examination_attempts')
+        .update({
+          status: 'TERMINATED',
+          terminated_at: serverTimestamp,
+          termination_reason: terminationReason,
+        })
+        .eq('id', attempt.id)
+        .eq('status', 'IN_PROGRESS')
+        .select('*')
+        .maybeSingle();
+
+      if (lockedAttempt) {
+        await supabase.from('security_events').insert({
+          examination_id: attempt.examination_id,
+          student_id: attempt.student_id,
+          attempt_id: attempt.id,
+          event_type: 'EXAM_TERMINATED',
+          metadata: { reason: terminationReason },
+          enforcement_outcome: 'TERMINATED',
+          server_timestamp: serverTimestamp,
+        });
+
+        await scoreAttemptAndPersist(supabase, {
+          attemptId: attempt.id,
+          examinationId: attempt.examination_id,
+          studentId: attempt.student_id,
+          registrationId: attempt.registration_id,
+          attemptStatus: 'TERMINATED',
+          terminationReason,
+          zeroScoreOnTermination: settings?.zero_score_on_termination ?? true,
+        });
+      }
+
+      return jsonResponse({
+        terminated: true,
+        alreadyTerminated: false,
+        terminationReason,
+        serverTimestamp,
+      });
+    }
+
+    return jsonResponse({
+      terminated: false,
+      loggedCount: eventRows.length,
+      serverTimestamp,
+    });
+  } catch (err) {
+    return errorResponse(err instanceof Error ? err.message : 'Unexpected server error', 500, 'INTERNAL_ERROR');
+  }
+});

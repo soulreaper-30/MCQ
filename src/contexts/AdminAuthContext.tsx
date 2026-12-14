@@ -1,152 +1,167 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useState, useCallback, type ReactNode } from 'react';
 import type { Session, User } from '@supabase/supabase-js';
-import { getSupabaseClient, isSupabaseConfigured } from '../lib/supabase';
-
-export type AdminRole = 'super_admin' | 'admin' | 'proctor';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import type { Profile } from '../types/database';
 
 interface AdminAuthContextValue {
   user: User | null;
   session: Session | null;
-  role: AdminRole | null;
-  loading: boolean;
+  profile: Profile | null;
+  isLoading: boolean;
   isAuthorizedAdmin: boolean;
+  authError: string | null;
   signIn: (email: string, password: string) => Promise<{ error: string | null }>;
   signOut: () => Promise<void>;
   sendPasswordReset: (email: string) => Promise<{ error: string | null }>;
-  refreshRole: () => Promise<void>;
+  refreshProfile: () => Promise<void>;
 }
 
-const AdminAuthContext = createContext<AdminAuthContextValue | null>(null);
+const AdminAuthContext = createContext<AdminAuthContextValue | undefined>(undefined);
 
-export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
-  const [session, setSession] = useState<Session | null>(null);
+export function AdminAuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
-  const [role, setRole] = useState<AdminRole | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [session, setSession] = useState<Session | null>(null);
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [authError, setAuthError] = useState<string | null>(null);
 
-  const fetchAdminRole = useCallback(async (userId: string | undefined): Promise<AdminRole | null> => {
-    if (!userId || !isSupabaseConfigured()) return null;
-    const supabase = getSupabaseClient();
-    const { data, error } = await supabase
-      .from('admin_roles')
-      .select('role, is_active')
-      .eq('user_id', userId)
-      .eq('is_active', true)
-      .maybeSingle();
+  const loadAdminProfile = useCallback(async (uid: string) => {
+    try {
+      const { data, error } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', uid)
+        .eq('is_active', true)
+        .in('role', ['super_admin', 'admin', 'proctor'])
+        .maybeSingle();
 
-    if (error || !data) return null;
-    return data.role as AdminRole;
-  }, []);
-
-  const refreshRole = useCallback(async () => {
-    if (!user) {
-      setRole(null);
-      return;
+      if (error) {
+        setAuthError(error.message);
+        setProfile(null);
+      } else if (!data) {
+        setAuthError('Your account does not have an active administrator role in FormGuard.');
+        setProfile(null);
+      } else {
+        setAuthError(null);
+        setProfile(data as Profile);
+      }
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Unable to verify administrator role');
+      setProfile(null);
     }
-    const r = await fetchAdminRole(user.id);
-    setRole(r);
-  }, [user, fetchAdminRole]);
+  }, []);
 
   useEffect(() => {
     if (!isSupabaseConfigured()) {
-      setLoading(false);
+      setIsLoading(false);
       return;
     }
 
-    const supabase = getSupabaseClient();
     let mounted = true;
 
-    supabase.auth.getSession().then(async ({ data }) => {
+    supabase.auth.getSession().then(async ({ data: { session: currentSession } }) => {
       if (!mounted) return;
-      const currentSession = data.session ?? null;
       setSession(currentSession);
       setUser(currentSession?.user ?? null);
       if (currentSession?.user) {
-        const r = await fetchAdminRole(currentSession.user.id);
-        if (mounted) setRole(r);
+        await loadAdminProfile(currentSession.user.id);
       } else {
-        setRole(null);
+        setProfile(null);
       }
-      if (mounted) setLoading(false);
+      if (mounted) setIsLoading(false);
     });
 
-    const { data: listener } = supabase.auth.onAuthStateChange(async (_event, nextSession) => {
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange(async (event, nextSession) => {
       if (!mounted) return;
-      setSession(nextSession ?? null);
+      setSession(nextSession);
       setUser(nextSession?.user ?? null);
-      if (nextSession?.user) {
-        const r = await fetchAdminRole(nextSession.user.id);
-        if (mounted) setRole(r);
-      } else {
-        setRole(null);
+
+      if (event === 'SIGNED_OUT' || !nextSession?.user) {
+        setProfile(null);
+        setIsLoading(false);
+        return;
       }
-      setLoading(false);
+
+      await loadAdminProfile(nextSession.user.id);
+      if (mounted) setIsLoading(false);
     });
 
     return () => {
       mounted = false;
-      listener.subscription.unsubscribe();
+      subscription.unsubscribe();
     };
-  }, [fetchAdminRole]);
+  }, [loadAdminProfile]);
 
   const signIn = useCallback(
     async (email: string, password: string): Promise<{ error: string | null }> => {
       if (!isSupabaseConfigured()) {
-        return { error: 'Supabase is not configured. Check your .env credentials.' };
+        return { error: 'Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.' };
       }
-      const supabase = getSupabaseClient();
+      setAuthError(null);
       const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-      if (error) return { error: error.message };
-      if (!data.user) return { error: 'Authentication failed.' };
-
-      const assignedRole = await fetchAdminRole(data.user.id);
-      if (!assignedRole) {
-        await supabase.auth.signOut();
-        setRole(null);
-        return {
-          error:
-            'Your account does not have an active administrator role in admin_roles. Access denied.',
-        };
+      if (error) {
+        return { error: error.message };
       }
-      setRole(assignedRole);
+      if (data.user) {
+        const { data: prof } = await supabase
+          .from('profiles')
+          .select('*')
+          .eq('id', data.user.id)
+          .eq('is_active', true)
+          .in('role', ['super_admin', 'admin', 'proctor'])
+          .maybeSingle();
+
+        if (!prof) {
+          await supabase.auth.signOut();
+          return { error: 'Access denied: No active administrator profile found for this user.' };
+        }
+        setProfile(prof as Profile);
+      }
       return { error: null };
     },
-    [fetchAdminRole],
+    [],
   );
 
   const signOut = useCallback(async () => {
-    if (!isSupabaseConfigured()) return;
-    const supabase = getSupabaseClient();
     await supabase.auth.signOut();
-    setSession(null);
     setUser(null);
-    setRole(null);
+    setSession(null);
+    setProfile(null);
+    setAuthError(null);
   }, []);
 
   const sendPasswordReset = useCallback(async (email: string): Promise<{ error: string | null }> => {
     if (!isSupabaseConfigured()) {
       return { error: 'Supabase is not configured.' };
     }
-    const supabase = getSupabaseClient();
-    const basePath = (import.meta.env.BASE_URL || '/').replace(/\/+$/, '');
-    const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: `${window.location.origin}${basePath}/admin/login`,
-    });
+    const redirectTo = `${window.location.origin}/admin/login`;
+    const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo });
     return { error: error ? error.message : null };
   }, []);
+
+  const refreshProfile = useCallback(async () => {
+    if (user) {
+      await loadAdminProfile(user.id);
+    }
+  }, [user, loadAdminProfile]);
+
+  const isAuthorizedAdmin = Boolean(user && session && profile && profile.is_active);
 
   return (
     <AdminAuthContext.Provider
       value={{
         user,
         session,
-        role,
-        loading,
-        isAuthorizedAdmin: Boolean(user && role),
+        profile,
+        isLoading,
+        isAuthorizedAdmin,
+        authError,
         signIn,
         signOut,
         sendPasswordReset,
-        refreshRole,
+        refreshProfile,
       }}
     >
       {children}
@@ -154,8 +169,11 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
   );
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function useAdminAuth() {
   const ctx = useContext(AdminAuthContext);
-  if (!ctx) throw new Error('useAdminAuth must be used inside AdminAuthProvider');
+  if (!ctx) {
+    throw new Error('useAdminAuth must be used inside AdminAuthProvider');
+  }
   return ctx;
 }

@@ -1,166 +1,267 @@
-export type AttemptStatus = 'pending' | 'in_progress' | 'completed' | 'auto_locked' | 'expired';
-export type ResultStatus = 'Completed' | 'Auto-Locked' | 'Pending' | 'Not Attempted';
-export type AutoLockResultPolicy = 'grade_submitted' | 'zero_score' | 'hold_for_review';
-export type ViolationType =
-  | 'tab_switch'
-  | 'visibility_hidden'
-  | 'window_blur'
-  | 'window_focus_restored'
-  | 'fullscreen_exit'
-  | 'copy'
-  | 'paste'
-  | 'cut'
-  | 'context_menu'
-  | 'text_select'
-  | 'restricted_shortcut'
-  | 'page_reload';
+export type AdminRole = 'super_admin' | 'admin' | 'proctor';
 
-export interface AppSettings {
-  id: number;
-  institution_name: string;
-  portal_title: string;
-  max_roster_capacity: number;
-  require_student_otp: boolean;
-  default_duration_minutes: number;
-  default_per_question_seconds: number;
-  default_marks_per_question: number;
-  default_negative_marks: number;
-  default_warning_threshold: number;
-  default_max_violations: number;
-  updated_at: string;
-}
+export type ExamStatus =
+  | 'draft'
+  | 'published'
+  | 'active'
+  | 'paused'
+  | 'admission_closed'
+  | 'closed'
+  | 'archived';
 
-export interface StudentRosterRecord {
+export type PresentationMode = 'continuous' | 'section';
+export type FullscreenPolicy = 'log_only' | 'warn' | 'terminate';
+export type PastePolicy = 'log_only' | 'block_and_log' | 'terminate';
+export type AdmissionStatus = 'WAITING' | 'APPROVED' | 'REJECTED' | 'REVOKED' | 'EXPIRED';
+export type AttemptStatus = 'IN_PROGRESS' | 'SUBMITTED' | 'AUTO_SUBMITTED' | 'TERMINATED';
+
+export type SecurityEventType =
+  | 'TAB_SWITCH'
+  | 'PAGE_HIDDEN'
+  | 'COPY_ATTEMPT'
+  | 'CUT_ATTEMPT'
+  | 'PASTE_ATTEMPT'
+  | 'RESTRICTED_SHORTCUT'
+  | 'FULLSCREEN_EXIT'
+  | 'NETWORK_DISCONNECTED'
+  | 'NETWORK_RECONNECTED'
+  | 'SESSION_EXPIRED'
+  | 'EXAM_SUBMITTED'
+  | 'EXAM_TERMINATED';
+
+export interface Profile {
   id: string;
-  register_number: string;
-  full_name: string;
   email: string;
-  department: string | null;
-  is_eligible: boolean;
-  is_blocked: boolean;
-  block_reason: string | null;
-  is_demo: boolean;
+  full_name: string;
+  role: AdminRole;
+  is_active: boolean;
   created_at: string;
   updated_at: string;
 }
 
 export interface Examination {
   id: string;
-  code: string;
+  share_code: string;
   title: string;
   description: string;
   instructions: string;
-  department: string | null;
-  total_questions: number;
+  status: ExamStatus;
   duration_minutes: number;
-  per_question_seconds: number;
+  start_time: string | null;
+  end_time: string | null;
+  max_capacity: number;
+  total_questions: number;
   marks_per_question: number;
-  negative_marks: number;
-  max_attempts: number;
-  is_active: boolean;
-  starts_at: string | null;
-  ends_at: string | null;
-  fullscreen_required: boolean;
-  tab_switch_warning: boolean;
-  auto_lock_on_violation: boolean;
-  warning_threshold: number;
-  max_violations: number;
-  auto_submit_on_timeout: boolean;
-  auto_lock_result_policy: AutoLockResultPolicy;
+  negative_marking_enabled: boolean;
+  negative_marks_per_question: number;
+  max_attempts_per_student: number;
+  access_code: string | null;
+  is_available: boolean;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ExaminationSettings {
+  id: string;
+  examination_id: string;
   randomize_questions: boolean;
   randomize_options: boolean;
-  allow_mark_for_review: boolean;
-  show_results_immediately: boolean;
-  results_released: boolean;
-  require_otp: boolean;
-  restrict_to_eligibility_list: boolean;
-  is_demo: boolean;
+  presentation_mode: PresentationMode;
+  require_email: boolean;
+  require_access_code: boolean;
+  registration_number_pattern: string;
+  publish_results_immediately: boolean;
+  results_published: boolean;
+  pass_percentage: number;
+  fullscreen_mode: boolean;
+  fullscreen_policy: FullscreenPolicy;
+  paste_policy: PastePolicy;
+  zero_score_on_termination: boolean;
+  admission_expiry_minutes: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ExaminationWithSettings extends Examination {
+  examination_settings?: ExaminationSettings | null;
+}
+
+export interface QuestionSection {
+  id: string;
+  examination_id: string;
+  title: string;
+  description: string;
+  sort_order: number;
   created_at: string;
   updated_at: string;
 }
 
 export interface QuestionOption {
   id: string;
-  text: string;
-}
-
-export interface SanitizedQuestion {
-  id: string;
-  questionText: string;
-  options: QuestionOption[];
-  marks: number;
-  topic: string | null;
-}
-
-export interface AdminQuestion {
-  id: string;
-  exam_id: string;
-  question_text: string;
-  options: QuestionOption[];
-  marks: number;
-  topic: string | null;
-  difficulty: 'easy' | 'medium' | 'hard';
-  is_active: boolean;
-  display_order: number;
+  question_id: string;
+  option_label: string;
+  option_text: string;
+  is_correct: boolean;
+  sort_order: number;
   created_at: string;
   updated_at: string;
-  question_answer_keys?: {
-    correct_option_id: string;
-    explanation: string | null;
-  } | null;
 }
 
-export interface ExamAttempt {
+export interface SanitizedQuestionOption {
   id: string;
-  exam_id: string;
+  question_id: string;
+  option_label: string;
+  option_text: string;
+  sort_order: number;
+}
+
+export interface Question {
+  id: string;
+  examination_id: string;
+  section_id: string | null;
+  question_text: string;
+  description: string;
+  image_url: string | null;
+  marks: number;
+  negative_marks: number;
+  is_required: boolean;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+  question_options?: QuestionOption[];
+}
+
+export interface StudentQuestion {
+  id: string;
+  section_id: string | null;
+  question_text: string;
+  description: string;
+  image_url: string | null;
+  marks: number;
+  negative_marks: number;
+  is_required: boolean;
+  sort_order: number;
+  options: SanitizedQuestionOption[];
+}
+
+export interface Student {
+  id: string;
+  registration_number: string;
+  full_name: string;
+  email: string | null;
+  last_device_info: string | null;
+  last_browser_info: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ExaminationRegistration {
+  id: string;
+  examination_id: string;
   student_id: string;
+  registration_number: string;
+  student_name: string;
+  student_email: string | null;
+  admission_status: AdmissionStatus;
+  eligibility_reset_count: number;
+  device_info: string | null;
+  browser_info: string | null;
+  user_agent: string | null;
+  registered_at: string;
+  reviewed_at: string | null;
+  reviewed_by: string | null;
+  rejection_reason: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AdmissionAuthorization {
+  id: string;
+  examination_id: string;
+  registration_id: string;
+  student_id: string;
+  status: 'ISSUED' | 'CONSUMED' | 'REVOKED' | 'EXPIRED';
+  expires_at: string;
+  issued_by: string | null;
+  issued_at: string;
+  consumed_at: string | null;
+  revoked_at: string | null;
+}
+
+export interface ExaminationAttempt {
+  id: string;
+  examination_id: string;
+  registration_id: string;
+  student_id: string;
+  authorization_id: string | null;
   attempt_number: number;
   status: AttemptStatus;
-  question_order: string[];
-  option_order: Record<string, string[]>;
-  current_question_index: number;
-  started_at: string | null;
-  server_deadline_at: string | null;
-  question_started_at: string | null;
+  is_reset_archived: boolean;
+  started_at: string;
+  deadline_at: string;
   submitted_at: string | null;
+  terminated_at: string | null;
+  termination_reason: string | null;
+  question_order: string[];
+  option_orders: Record<string, string[]>;
   last_activity_at: string;
-  violation_count: number;
-  lock_reason: string | null;
+  last_saved_at: string | null;
+  device_info: string | null;
+  browser_info: string | null;
   created_at: string;
-  student_roster?: StudentRosterRecord;
-  examinations?: Examination;
+  updated_at: string;
 }
 
-export interface ExamViolation {
+export interface StudentResponse {
   id: string;
   attempt_id: string;
-  exam_id: string;
+  examination_id: string;
   student_id: string;
-  violation_type: ViolationType;
-  details: Record<string, unknown>;
-  violation_number: number;
-  occurred_at: string;
+  question_id: string;
+  selected_option_id: string | null;
+  client_updated_at: string | null;
+  saved_at: string;
 }
 
-export interface ResultRecord {
+export interface SecurityEvent {
+  id: string;
+  examination_id: string;
+  student_id: string;
+  attempt_id: string;
+  event_type: SecurityEventType;
+  question_id: string | null;
+  elapsed_seconds: number | null;
+  metadata: Record<string, unknown>;
+  enforcement_outcome: 'LOGGED' | 'BLOCKED' | 'WARNED' | 'TERMINATED';
+  server_timestamp: string;
+  created_at: string;
+}
+
+export interface ExaminationResult {
   id: string;
   attempt_id: string;
-  exam_id: string;
+  examination_id: string;
   student_id: string;
+  registration_id: string;
   total_questions: number;
+  attempted_questions: number;
   correct_answers: number;
   incorrect_answers: number;
   unanswered_questions: number;
-  marks_obtained: number;
-  total_marks: number;
+  total_possible_marks: number;
+  system_score: number;
+  professor_adjusted_marks: number | null;
+  adjustment_reason: string | null;
+  adjusted_by: string | null;
+  adjusted_at: string | null;
+  final_marks: number;
   percentage: number;
-  time_taken_seconds: number;
-  status: ResultStatus;
-  is_released: boolean;
-  submitted_at: string;
-  calculated_at: string;
-  student_roster?: StudentRosterRecord;
-  examinations?: Pick<Examination, 'id' | 'code' | 'title' | 'department'>;
+  attempt_status: 'SUBMITTED' | 'AUTO_SUBMITTED' | 'TERMINATED';
+  termination_reason: string | null;
+  evaluated_at: string;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface AdminAuditLog {
@@ -168,44 +269,9 @@ export interface AdminAuditLog {
   admin_user_id: string | null;
   admin_email: string | null;
   action: string;
-  entity_type: string;
-  entity_id: string | null;
+  target_type: string;
+  target_id: string | null;
+  examination_id: string | null;
   details: Record<string, unknown>;
   created_at: string;
-}
-
-export interface VerifiedStudentSession {
-  sessionToken: string;
-  attempt: {
-    id: string;
-    status: AttemptStatus;
-    attemptNumber: number;
-  };
-  student: {
-    id: string;
-    fullName: string;
-    registerNumber: string;
-    email: string;
-    department: string | null;
-  };
-  exam: {
-    id: string;
-    code: string;
-    title: string;
-    description: string;
-    instructions: string;
-    totalQuestions: number;
-    durationMinutes: number;
-    perQuestionSeconds: number;
-    marksPerQuestion: number;
-    negativeMarks: number;
-    fullscreenRequired: boolean;
-    tabSwitchWarning: boolean;
-    autoLockOnViolation: boolean;
-    warningThreshold: number;
-    maxViolations: number;
-    autoSubmitOnTimeout: boolean;
-    allowMarkForReview: boolean;
-    showResultsImmediately: boolean;
-  };
 }

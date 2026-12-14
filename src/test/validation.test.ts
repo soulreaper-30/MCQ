@@ -1,79 +1,81 @@
-import { describe, expect, it } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import {
   adminLoginSchema,
-  examinationSchema,
-  questionSchema,
-  studentLoginSchema,
+  buildStudentVerificationSchema,
+  examFormSchema,
+  markAdjustmentSchema,
+  questionFormSchema,
 } from '../lib/validation';
 
-describe('Zod validation schemas', () => {
-  it('validates student login inputs', () => {
-    const good = studentLoginSchema.safeParse({
-      name: 'Aarav Sharma',
-      email: 'aarav@student.edu',
-      registerNumber: '21113001',
-      examId: '11111111-1111-4111-8111-111111111101',
-    });
-    expect(good.success).toBe(true);
+describe('Validation Schemas', () => {
+  it('validates administrator login credentials', () => {
+    expect(adminLoginSchema.safeParse({ email: 'admin@uni.edu', password: 'secret123' }).success).toBe(true);
+    expect(adminLoginSchema.safeParse({ email: 'bad-email', password: '123' }).success).toBe(false);
+  });
 
-    const bad = studentLoginSchema.safeParse({
-      name: 'A',
-      email: 'bad-email',
-      registerNumber: '1',
-      examId: 'not-a-uuid',
+  it('validates student verification with normalized uppercase registration number', () => {
+    const schema = buildStudentVerificationSchema({
+      requireEmail: true,
+      requireAccessCode: true,
+      registrationNumberPattern: '^[A-Z0-9]{4,12}$',
+    });
+
+    const ok = schema.safeParse({
+      fullName: 'Aarav Sharma',
+      registrationNumber: '24cs001',
+      email: 'aarav@uni.edu',
+      accessCode: 'CS2026',
+    });
+    expect(ok.success).toBe(true);
+    if (ok.success) {
+      expect(ok.data.registrationNumber).toBe('24CS001');
+    }
+
+    const badReg = schema.safeParse({
+      fullName: 'Aarav Sharma',
+      registrationNumber: '12',
+      email: 'aarav@uni.edu',
+      accessCode: 'CS2026',
+    });
+    expect(badReg.success).toBe(false);
+  });
+
+  it('requires at least one correct option in questionFormSchema', () => {
+    const bad = questionFormSchema.safeParse({
+      question_text: 'What is 2+2?',
+      marks: 1,
+      negative_marks: 0,
+      is_required: true,
+      options: [
+        { option_label: 'A', option_text: '3', is_correct: false },
+        { option_label: 'B', option_text: '4', is_correct: false },
+      ],
     });
     expect(bad.success).toBe(false);
-  });
 
-  it('validates admin login credentials shape', () => {
-    expect(
-      adminLoginSchema.safeParse({ email: 'admin@uni.edu', password: 'secretPassword123' }).success,
-    ).toBe(true);
-    expect(adminLoginSchema.safeParse({ email: 'bad', password: '123' }).success).toBe(false);
-  });
-
-  it('validates examination configuration bounds', () => {
-    const valid = examinationSchema.safeParse({
-      code: 'CS101',
-      title: 'Machine Learning Assessment',
-      total_questions: 10,
-      duration_minutes: 10,
-      per_question_seconds: 60,
-      marks_per_question: 1,
-      negative_marks: 0,
-      max_attempts: 1,
-      is_active: true,
-      fullscreen_required: true,
-      tab_switch_warning: true,
-      auto_lock_on_violation: true,
-      warning_threshold: 2,
-      max_violations: 3,
-      auto_submit_on_timeout: true,
-      auto_lock_result_policy: 'grade_submitted',
-      randomize_questions: true,
-      randomize_options: true,
-      allow_mark_for_review: true,
-      show_results_immediately: true,
-      results_released: true,
-      require_otp: false,
-      restrict_to_eligibility_list: false,
-    });
-    expect(valid.success).toBe(true);
-  });
-
-  it('validates question schema requires all 4 options and valid correct option', () => {
-    const res = questionSchema.safeParse({
-      exam_id: '11111111-1111-4111-8111-111111111101',
-      question_text: 'Which regularization uses L1 norm?',
-      optionA: 'Ridge',
-      optionB: 'Lasso',
-      optionC: 'PCA',
-      optionD: 'SVM',
-      correct_option_id: 'b',
+    const good = questionFormSchema.safeParse({
+      question_text: 'What is 2+2?',
       marks: 1,
-      difficulty: 'medium',
-      is_active: true,
+      negative_marks: 0,
+      is_required: true,
+      options: [
+        { option_label: 'A', option_text: '3', is_correct: false },
+        { option_label: 'B', option_text: '4', is_correct: true },
+      ],
     });
-    expect(res.success).toBe(true);
+    expect(good.success).toBe(true);
+  });
+
+  it('validates examination configuration and professor mark adjustments', () => {
+    const exam = examFormSchema.safeParse({
+      title: 'Midterm Assessment',
+      duration_minutes: 45,
+      max_capacity: 75,
+      marks_per_question: 2,
+    });
+    expect(exam.success).toBe(true);
+
+    const adj = markAdjustmentSchema.safeParse({ adjustment: 2.5, reason: 'Grace marks for Q4' });
+    expect(adj.success).toBe(true);
   });
 });
