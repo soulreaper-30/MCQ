@@ -19,6 +19,7 @@ interface SecurityMonitorOptions {
   onTerminated: (reason: string) => void;
   onWarning: (message: string) => void;
   onNetworkChange: (isOnline: boolean) => void;
+  onFullscreenChange?: (isFullscreen: boolean) => void;
 }
 
 export function useExamSecurityMonitor({
@@ -33,8 +34,10 @@ export function useExamSecurityMonitor({
   onTerminated,
   onWarning,
   onNetworkChange,
+  onFullscreenChange,
 }: SecurityMonitorOptions) {
   const terminatedLockRef = useRef(false);
+  const lastBlurAtRef = useRef(0);
   const currentQuestionRef = useRef<string | null>(currentQuestionId);
   currentQuestionRef.current = currentQuestionId;
 
@@ -175,7 +178,9 @@ export function useExamSecurityMonitor({
 
     // 11.6 Fullscreen Monitoring
     const handleFullscreenChange = () => {
-      if (fullscreenMode && !document.fullscreenElement) {
+      const activeFullscreen = Boolean(document.fullscreenElement);
+      onFullscreenChange?.(activeFullscreen);
+      if (fullscreenMode && !activeFullscreen) {
         if (fullscreenPolicy === 'warn') {
           onWarning('You exited fullscreen mode. Please remain in fullscreen during the examination.');
         }
@@ -188,6 +193,20 @@ export function useExamSecurityMonitor({
               : undefined,
         });
       }
+    };
+
+    // Non-terminating window focus-loss logging (helps surface OS overlays / sheet interactions)
+    const handleWindowBlur = () => {
+      if (document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      if (now - lastBlurAtRef.current < 3000) return;
+      lastBlurAtRef.current = now;
+      onWarning('Focus left the examination window. This activity has been logged.');
+      void dispatchSecurityEvent({
+        eventType: 'FOCUS_LOST',
+        terminate: false,
+        metadata: { reason: 'window_blur' },
+      });
     };
 
     // 11.7 Page Lifecycle & Network Monitoring
@@ -223,6 +242,7 @@ export function useExamSecurityMonitor({
     document.addEventListener('paste', handlePaste);
     document.addEventListener('keydown', handleKeyDown);
     document.addEventListener('fullscreenchange', handleFullscreenChange);
+    window.addEventListener('blur', handleWindowBlur);
     window.addEventListener('pagehide', handlePageHide);
     window.addEventListener('offline', handleOffline);
     window.addEventListener('online', handleOnline);
@@ -234,6 +254,7 @@ export function useExamSecurityMonitor({
       document.removeEventListener('paste', handlePaste);
       document.removeEventListener('keydown', handleKeyDown);
       document.removeEventListener('fullscreenchange', handleFullscreenChange);
+      window.removeEventListener('blur', handleWindowBlur);
       window.removeEventListener('pagehide', handlePageHide);
       window.removeEventListener('offline', handleOffline);
       window.removeEventListener('online', handleOnline);
@@ -247,6 +268,7 @@ export function useExamSecurityMonitor({
     dispatchSecurityEvent,
     flushPendingSecurityEvents,
     getElapsedSeconds,
+    onFullscreenChange,
     onNetworkChange,
     onWarning,
   ]);

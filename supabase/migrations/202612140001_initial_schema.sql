@@ -302,6 +302,7 @@ CREATE TABLE public.security_events (
       'PASTE_ATTEMPT',
       'RESTRICTED_SHORTCUT',
       'FULLSCREEN_EXIT',
+      'FOCUS_LOST',
       'NETWORK_DISCONNECTED',
       'NETWORK_RECONNECTED',
       'SESSION_EXPIRED',

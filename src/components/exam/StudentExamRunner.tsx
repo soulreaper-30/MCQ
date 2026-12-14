@@ -8,6 +8,7 @@ import {
   ChevronRight,
   ChevronLeft,
   Send,
+  Maximize2,
 } from 'lucide-react';
 import { useExamSecurityMonitor } from '../../hooks/useExamSecurityMonitor';
 import {
@@ -89,6 +90,11 @@ export function StudentExamRunner({
   const [validationMissingIds, setValidationMissingIds] = useState<Set<string>>(new Set());
   const [confirmSubmitOpen, setConfirmSubmitOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(() =>
+    typeof document !== 'undefined' ? Boolean(document.fullscreenElement) : false,
+  );
+  const fullscreenSupported =
+    typeof document !== 'undefined' && typeof document.documentElement.requestFullscreen === 'function';
   const autoSubmitTriggeredRef = useRef(false);
 
   const sectionGroups = useMemo(() => {
@@ -161,6 +167,7 @@ export function StudentExamRunner({
         setSaveStatus('offline');
       }
     },
+    onFullscreenChange: setIsFullscreen,
   });
 
   // Initial sync of any pending local responses on mount (e.g., after page refresh recovery)
@@ -377,6 +384,28 @@ export function StudentExamRunner({
           </span>
         </div>
       </div>
+
+      {exam.settings.fullscreen_mode && fullscreenSupported && !isFullscreen && (
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 rounded-lg border border-[#673AB7]/40 bg-[#FAF8FE] p-3.5 text-xs sm:text-sm text-[#202124]">
+          <span>
+            <strong>Fullscreen mode is enabled.</strong> Tap Enter Fullscreen to keep the assessment in fullscreen.
+          </span>
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                await document.documentElement.requestFullscreen();
+                setIsFullscreen(true);
+              } catch {
+                // Ignore if blocked by browser
+              }
+            }}
+            className="fg-touch-target inline-flex items-center justify-center gap-1.5 rounded-md bg-[#673AB7] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#512DA8] shrink-0"
+          >
+            <Maximize2 className="h-3.5 w-3.5" /> Enter Fullscreen
+          </button>
+        </div>
+      )}
 
       {warningBanner && (
         <div

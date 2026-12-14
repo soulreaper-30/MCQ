@@ -28,6 +28,7 @@ function SecurityHarness(props: {
 describe('Security & Anti-Cheating Monitor', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
     vi.spyOn(supabaseLib, 'invokeEdgeFunction').mockResolvedValue({ data: { terminated: true }, error: null });
   });
 
@@ -51,11 +52,19 @@ describe('Security & Anti-Cheating Monitor', () => {
     expect(onTerminated).toHaveBeenCalledTimes(1);
   });
 
-  it('does NOT terminate on simple window blur alone', () => {
+  it('logs FOCUS_LOST without terminating on simple window blur alone', () => {
     const onTerminated = vi.fn();
-    render(<SecurityHarness onTerminated={onTerminated} onWarning={vi.fn()} />);
+    const onWarning = vi.fn();
+    render(<SecurityHarness onTerminated={onTerminated} onWarning={onWarning} />);
     fireEvent(window, new Event('blur'));
     expect(onTerminated).not.toHaveBeenCalled();
+    expect(onWarning).toHaveBeenCalled();
+    expect(supabaseLib.invokeEdgeFunction).toHaveBeenCalledWith(
+      'student-security-event',
+      expect.objectContaining({
+        body: expect.objectContaining({ eventType: 'FOCUS_LOST', terminate: false }),
+      }),
+    );
   });
 
   it('allows default copy behavior while detecting and terminating on copy and cut events', () => {
