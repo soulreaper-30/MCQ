@@ -16,7 +16,11 @@ interface SecurityMonitorOptions {
   fullscreenMode: boolean;
   fullscreenPolicy: FullscreenPolicy;
   pastePolicy: PastePolicy;
-  onTerminated: (reason: string) => void;
+  onBreachSubmit: (payload: {
+    submittedAt: string;
+    resultsPublished?: boolean;
+    result?: Record<string, unknown> | null;
+  }) => void;
   onWarning: (message: string) => void;
   onNetworkChange: (isOnline: boolean) => void;
   onFullscreenChange?: (isFullscreen: boolean) => void;
@@ -31,7 +35,7 @@ export function useExamSecurityMonitor({
   fullscreenMode,
   fullscreenPolicy,
   pastePolicy,
-  onTerminated,
+  onBreachSubmit,
   onWarning,
   onNetworkChange,
   onFullscreenChange,
@@ -62,7 +66,7 @@ export function useExamSecurityMonitor({
       if (params.terminate) {
         if (terminatedLockRef.current) return;
         terminatedLockRef.current = true;
-        onTerminated(params.terminationReason || 'Examination security violation.');
+        onBreachSubmit({ submittedAt: new Date().toISOString() });
       }
 
       const payload = {
@@ -75,8 +79,11 @@ export function useExamSecurityMonitor({
       };
 
       const { data, error } = await invokeEdgeFunction<{
+        breachSubmitted?: boolean;
         terminated?: boolean;
-        terminationReason?: string;
+        submittedAt?: string;
+        resultsPublished?: boolean;
+        result?: Record<string, unknown> | null;
         focusLostCount?: number | null;
       }>('student-security-event', {
         headers: { 'x-exam-session': sessionToken },
@@ -87,9 +94,13 @@ export function useExamSecurityMonitor({
         focusLostCountRef.current = Math.max(focusLostCountRef.current, data.focusLostCount);
       }
 
-      if (data?.terminated && !terminatedLockRef.current) {
+      if ((data?.breachSubmitted || data?.terminated) && !terminatedLockRef.current) {
         terminatedLockRef.current = true;
-        onTerminated(data.terminationReason || 'Examination security violation.');
+        onBreachSubmit({
+          submittedAt: data.submittedAt || new Date().toISOString(),
+          resultsPublished: data.resultsPublished,
+          result: data.result,
+        });
         return;
       }
 
@@ -101,7 +112,7 @@ export function useExamSecurityMonitor({
         });
       }
     },
-    [attemptId, sessionToken, getElapsedSeconds, onTerminated],
+    [attemptId, sessionToken, getElapsedSeconds, onBreachSubmit],
   );
 
   // Flush any queued offline security events when connectivity returns

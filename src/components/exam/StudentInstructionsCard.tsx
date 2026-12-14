@@ -63,16 +63,16 @@ export function StudentInstructionsCard({
           </div>
           <ul className="list-disc pl-5 text-xs text-red-900 space-y-1">
             <li>
-              <strong>Tab Switching / Page Hidden:</strong> The first detected tab switch or hidden page event immediately
-              terminates and locks your attempt with zero marks.
+              <strong>Tab Switching / Page Hidden:</strong> The first detected tab switch or hidden page event
+              automatically submits and locks your attempt with zero marks.
             </li>
             <li>
-              <strong>Copy & Cut Activity:</strong> Copying or cutting examination content is detected and immediately
-              terminates your attempt with zero marks.
+              <strong>Copy & Cut Activity:</strong> Copying or cutting examination content is detected and
+              automatically submits your attempt with zero marks.
             </li>
             <li>
               <strong>Window Focus & Overlays:</strong> Keep focus strictly inside the examination window. Repeatedly
-              leaving focus (more than 3 times) automatically terminates your attempt with zero marks without mid-exam
+              leaving focus (more than 3 times) automatically submits your attempt with zero marks without mid-exam
               prompts.
             </li>
             {exam.settings.fullscreen_mode && (

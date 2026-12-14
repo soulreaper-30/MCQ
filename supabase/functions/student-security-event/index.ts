@@ -57,7 +57,7 @@ Deno.serve(async (req) => {
 
     const { data: settings } = await supabase
       .from('examination_settings')
-      .select('fullscreen_policy, paste_policy, zero_score_on_termination')
+      .select('fullscreen_policy, paste_policy, zero_score_on_termination, publish_results_immediately, results_published')
       .eq('examination_id', attempt.examination_id)
       .maybeSingle();
 
@@ -145,12 +145,24 @@ Deno.serve(async (req) => {
       }
     }
 
-    // Idempotent termination check: only terminate if still IN_PROGRESS
-    if (attempt.status === 'TERMINATED') {
+    const showScore = Boolean(settings?.publish_results_immediately || settings?.results_published);
+
+    // Idempotent check: if attempt is already submitted/locked, return submitted confirmation
+    if (attempt.status !== 'IN_PROGRESS') {
+      const { data: existingResult } = await supabase
+        .from('examination_results')
+        .select('*')
+        .eq('attempt_id', attempt.id)
+        .maybeSingle();
+
       return jsonResponse({
-        terminated: true,
-        alreadyTerminated: true,
-        terminationReason: attempt.termination_reason,
+        breachSubmitted: true,
+        terminated: false,
+        alreadySubmitted: true,
+        submittedAt: attempt.submitted_at ?? attempt.terminated_at ?? serverTimestamp,
+        resultsPublished: showScore,
+        result: showScore ? existingResult : null,
+        focusLostCount,
         serverTimestamp,
       });
     }
@@ -159,8 +171,9 @@ Deno.serve(async (req) => {
       const { data: lockedAttempt } = await supabase
         .from('examination_attempts')
         .update({
-          status: 'TERMINATED',
-          terminated_at: serverTimestamp,
+          status: 'SUBMITTED',
+          submitted_at: serverTimestamp,
+          terminated_at: null,
           termination_reason: terminationReason,
         })
         .eq('id', attempt.id)
@@ -168,38 +181,44 @@ Deno.serve(async (req) => {
         .select('*')
         .maybeSingle();
 
+      let resultRow = null;
       if (lockedAttempt) {
         await supabase.from('security_events').insert({
           examination_id: attempt.examination_id,
           student_id: attempt.student_id,
           attempt_id: attempt.id,
-          event_type: 'EXAM_TERMINATED',
-          metadata: { reason: terminationReason },
+          event_type: 'EXAM_SUBMITTED',
+          metadata: { breachAutoSubmitted: true, reason: terminationReason },
           enforcement_outcome: 'TERMINATED',
           server_timestamp: serverTimestamp,
         });
 
-        await scoreAttemptAndPersist(supabase, {
+        resultRow = await scoreAttemptAndPersist(supabase, {
           attemptId: attempt.id,
           examinationId: attempt.examination_id,
           studentId: attempt.student_id,
           registrationId: attempt.registration_id,
-          attemptStatus: 'TERMINATED',
+          attemptStatus: 'SUBMITTED',
           terminationReason,
           zeroScoreOnTermination: true,
+          forceZeroScore: true,
         });
       }
 
       return jsonResponse({
-        terminated: true,
-        alreadyTerminated: false,
-        terminationReason,
+        breachSubmitted: true,
+        terminated: false,
+        alreadySubmitted: false,
+        submittedAt: serverTimestamp,
+        resultsPublished: showScore,
+        result: showScore ? resultRow : null,
         focusLostCount,
         serverTimestamp,
       });
     }
 
     return jsonResponse({
+      breachSubmitted: false,
       terminated: false,
       loggedCount: eventRows.length,
       focusLostCount,

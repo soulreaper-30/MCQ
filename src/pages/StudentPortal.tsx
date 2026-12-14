@@ -72,15 +72,9 @@ export function StudentPortal() {
         return;
       }
 
-      if (statusData.attemptStatus === 'TERMINATED') {
-        setCompletionData({ mode: 'TERMINATED' });
-        setStage('terminated');
-        return;
-      }
-
-      if (statusData.attemptStatus === 'SUBMITTED' || statusData.attemptStatus === 'AUTO_SUBMITTED') {
+      if (statusData.attemptStatus === 'SUBMITTED' || statusData.attemptStatus === 'AUTO_SUBMITTED' || statusData.attemptStatus === 'TERMINATED') {
         const { data: resData } = await invokeEdgeFunction<{
-          attempt: { status: 'SUBMITTED' | 'AUTO_SUBMITTED'; submitted_at: string | null };
+          attempt: { status: 'SUBMITTED' | 'AUTO_SUBMITTED' | 'TERMINATED'; submitted_at: string | null };
           resultsPublished: boolean;
           result: Record<string, unknown> | null;
         }>('student-get-result', {
@@ -88,7 +82,7 @@ export function StudentPortal() {
           body: {},
         });
         setCompletionData({
-          mode: resData?.attempt.status ?? 'SUBMITTED',
+          mode: resData?.attempt.status === 'AUTO_SUBMITTED' ? 'AUTO_SUBMITTED' : 'SUBMITTED',
           submittedAt: resData?.attempt.submitted_at ?? null,
           resultsPublished: resData?.resultsPublished ?? false,
           result: resData?.result ?? null,
@@ -126,9 +120,9 @@ export function StudentPortal() {
           setStage('exam');
           return;
         }
-        if (error?.code === 'ATTEMPT_TERMINATED') {
-          setCompletionData({ mode: 'TERMINATED' });
-          setStage('terminated');
+        if (error?.code === 'ATTEMPT_TERMINATED' || error?.code === 'ALREADY_SUBMITTED') {
+          setCompletionData({ mode: 'SUBMITTED' });
+          setStage('completed');
           return;
         }
       }
@@ -228,8 +222,8 @@ export function StudentPortal() {
           registrationNumber: values.registrationNumber,
           admissionStatus: 'APPROVED',
         });
-        setCompletionData({ mode: 'TERMINATED' });
-        setStage('terminated');
+        setCompletionData({ mode: 'SUBMITTED' });
+        setStage('completed');
         return;
       }
       setVerifyError(error.message);
@@ -285,9 +279,9 @@ export function StudentPortal() {
     setStartingExam(false);
 
     if (error) {
-      if (error.code === 'ATTEMPT_TERMINATED') {
-        setCompletionData({ mode: 'TERMINATED' });
-        setStage('terminated');
+      if (error.code === 'ATTEMPT_TERMINATED' || error.code === 'ALREADY_SUBMITTED') {
+        setCompletionData({ mode: 'SUBMITTED' });
+        setStage('completed');
         return;
       }
       setStartError(error.message);
@@ -377,10 +371,6 @@ export function StudentPortal() {
             sections={activeExamData.sections}
             questions={activeExamData.questions}
             initialResponses={activeExamData.savedResponses}
-            onTerminated={() => {
-              setCompletionData({ mode: 'TERMINATED' });
-              setStage('terminated');
-            }}
             onSubmitted={(payload) => {
               setCompletionData({
                 mode: payload.attemptStatus,

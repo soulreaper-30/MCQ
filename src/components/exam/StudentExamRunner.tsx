@@ -37,7 +37,6 @@ interface ExamRunnerProps {
   sections: QuestionSection[];
   questions: StudentQuestion[];
   initialResponses: Array<{ question_id: string; selected_option_id: string | null }>;
-  onTerminated: (reason: string) => void;
   onSubmitted: (payload: {
     attemptStatus: 'SUBMITTED' | 'AUTO_SUBMITTED';
     submittedAt: string;
@@ -58,7 +57,6 @@ export function StudentExamRunner({
   sections,
   questions,
   initialResponses,
-  onTerminated,
   onSubmitted,
 }: ExamRunnerProps) {
   const serverOffsetMs = useMemo(() => {
@@ -129,8 +127,14 @@ export function StudentExamRunner({
     });
 
     if (error) {
-      if (error.code === 'ATTEMPT_TERMINATED') {
-        onTerminated(String(error.extra?.terminationReason || 'Examination security violation.'));
+      if (error.code === 'ATTEMPT_TERMINATED' || error.code === 'ATTEMPT_LOCKED') {
+        clearPendingResponses(attemptId);
+        onSubmitted({
+          attemptStatus: 'SUBMITTED',
+          submittedAt: new Date().toISOString(),
+          resultsPublished: false,
+          result: null,
+        });
         return false;
       }
       setSaveStatus(error.status === 0 ? 'offline' : 'error');
@@ -143,7 +147,7 @@ export function StudentExamRunner({
     );
     setSaveStatus('saved');
     return true;
-  }, [attemptId, sessionToken, onTerminated]);
+  }, [attemptId, sessionToken, onSubmitted]);
 
   const { flushPendingSecurityEvents } = useExamSecurityMonitor({
     enabled: true,
@@ -154,7 +158,15 @@ export function StudentExamRunner({
     fullscreenMode: exam.settings.fullscreen_mode,
     fullscreenPolicy: exam.settings.fullscreen_policy,
     pastePolicy: exam.settings.paste_policy,
-    onTerminated,
+    onBreachSubmit: (payload) => {
+      clearPendingResponses(attemptId);
+      onSubmitted({
+        attemptStatus: 'SUBMITTED',
+        submittedAt: payload.submittedAt,
+        resultsPublished: Boolean(payload.resultsPublished),
+        result: payload.result ?? null,
+      });
+    },
     onWarning: (msg) => {
       setWarningBanner(msg);
       setTimeout(() => setWarningBanner((cur) => (cur === msg ? null : cur)), 6000);
@@ -200,8 +212,14 @@ export function StudentExamRunner({
       setConfirmSubmitOpen(false);
 
       if (error) {
-        if (error.code === 'ATTEMPT_TERMINATED') {
-          onTerminated(String(error.extra?.terminationReason || 'Examination security violation.'));
+        if (error.code === 'ATTEMPT_TERMINATED' || error.code === 'ATTEMPT_LOCKED') {
+          clearPendingResponses(attemptId);
+          onSubmitted({
+            attemptStatus: 'SUBMITTED',
+            submittedAt: new Date().toISOString(),
+            resultsPublished: false,
+            result: null,
+          });
           return;
         }
         if (error.code === 'REQUIRED_QUESTIONS_MISSING' && Array.isArray(error.extra?.missingQuestionIds)) {
@@ -232,7 +250,7 @@ export function StudentExamRunner({
         });
       }
     },
-    [submitting, flushPendingResponses, sessionToken, attemptId, onTerminated, onSubmitted],
+    [submitting, flushPendingResponses, sessionToken, attemptId, onSubmitted, questions],
   );
 
   // Server-anchored countdown timer
@@ -278,8 +296,14 @@ export function StudentExamRunner({
     });
 
     if (error) {
-      if (error.code === 'ATTEMPT_TERMINATED') {
-        onTerminated(String(error.extra?.terminationReason || 'Examination security violation.'));
+      if (error.code === 'ATTEMPT_TERMINATED' || error.code === 'ATTEMPT_LOCKED') {
+        clearPendingResponses(attemptId);
+        onSubmitted({
+          attemptStatus: 'SUBMITTED',
+          submittedAt: new Date().toISOString(),
+          resultsPublished: false,
+          result: null,
+        });
         return;
       }
       setSaveStatus(error.status === 0 ? 'offline' : 'error');

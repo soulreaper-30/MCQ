@@ -27,6 +27,7 @@ export async function scoreAttemptAndPersist(
     attemptStatus: 'SUBMITTED' | 'AUTO_SUBMITTED' | 'TERMINATED';
     terminationReason: string | null;
     zeroScoreOnTermination: boolean;
+    forceZeroScore?: boolean;
   },
 ) {
   const { data: exam } = await supabase
@@ -98,10 +99,12 @@ export async function scoreAttemptAndPersist(
     }
   }
 
-  const systemScore =
-    params.attemptStatus === 'TERMINATED' && params.zeroScoreOnTermination
-      ? 0
-      : Math.max(0, Number(rawScore.toFixed(2)));
+  const isZeroPenalty =
+    Boolean(params.forceZeroScore) ||
+    Boolean(params.terminationReason) ||
+    (params.attemptStatus === 'TERMINATED' && params.zeroScoreOnTermination);
+
+  const systemScore = isZeroPenalty ? 0 : Math.max(0, Number(rawScore.toFixed(2)));
 
   // Preserve any existing professor_adjusted_marks if recomputed
   const { data: existingResult } = await supabase
