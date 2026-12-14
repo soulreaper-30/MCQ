@@ -146,8 +146,8 @@ export function StudentExamRunner({
 
     if (error) {
       if (error.code === 'QUESTION_EXPIRED') {
-        setExpiredQuestionIds((prev) => new Set(prev).add(questionId));
-        return;
+        clearPendingResponses(attemptId);
+        return false;
       }
       if (error.code === 'ATTEMPT_TERMINATED' || error.code === 'ATTEMPT_LOCKED') {
         clearPendingResponses(attemptId);
@@ -388,8 +388,8 @@ export function StudentExamRunner({
 
     if (error) {
       if (error.code === 'QUESTION_EXPIRED') {
-        setExpiredQuestionIds((prev) => new Set(prev).add(questionId));
-        return;
+        clearPendingResponses(attemptId);
+        return false;
       }
       if (error.code === 'ATTEMPT_TERMINATED' || error.code === 'ATTEMPT_LOCKED') {
         clearPendingResponses(attemptId);
