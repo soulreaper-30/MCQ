@@ -45,7 +45,9 @@ export function ExamManagementModule({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
+  const [examStatus, setExamStatus] = useState<ExamStatus>('draft');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [instructions, setInstructions] = useState(
@@ -78,6 +80,7 @@ export function ExamManagementModule({
 
   const openCreateForm = () => {
     setEditingExam(null);
+    setExamStatus('draft');
     setTitle('');
     setDescription('');
     setInstructions(
@@ -114,6 +117,7 @@ export function ExamManagementModule({
   const openEditForm = (exam: ExaminationWithSettings) => {
     const s = exam.examination_settings;
     setEditingExam(exam);
+    setExamStatus(exam.status);
     setTitle(exam.title);
     setDescription(exam.description);
     setInstructions(exam.instructions);
@@ -190,7 +194,7 @@ export function ExamManagementModule({
 
     setSaving(true);
     try {
-      const statusToSave = targetStatus ?? editingExam?.status ?? 'draft';
+      const statusToSave = targetStatus ?? examStatus;
       const examPayload = {
         title: v.title,
         description: v.description,
@@ -266,18 +270,21 @@ export function ExamManagementModule({
   };
 
   const updateExamStatus = async (exam: ExaminationWithSettings, status: ExamStatus) => {
+    setActionError(null);
     const { error } = await supabase.from('examinations').update({ status }).eq('id', exam.id);
-    if (!error) {
-      await supabase.from('admin_audit_logs').insert({
-        admin_user_id: adminUserId,
-        action: `SET_EXAM_STATUS_${status.toUpperCase()}`,
-        target_type: 'examination',
-        target_id: exam.id,
-        examination_id: exam.id,
-        details: { status },
-      });
-      await onRefresh();
+    if (error) {
+      setActionError(error.message);
+      return;
     }
+    await supabase.from('admin_audit_logs').insert({
+      admin_user_id: adminUserId,
+      action: `SET_EXAM_STATUS_${status.toUpperCase()}`,
+      target_type: 'examination',
+      target_id: exam.id,
+      examination_id: exam.id,
+      details: { status },
+    });
+    await onRefresh();
   };
 
   const copyShareUrl = async (exam: ExaminationWithSettings) => {
@@ -320,6 +327,10 @@ export function ExamManagementModule({
           <span>New Examination</span>
         </button>
       </div>
+
+      {actionError && (
+        <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{actionError}</div>
+      )}
 
       {showForm && (
         <div className="rounded-xl border border-[#673AB7]/30 bg-white p-5 sm:p-6 shadow-sm space-y-5">
@@ -543,6 +554,23 @@ export function ExamManagementModule({
                 className="fg-touch-target w-full rounded-lg border border-[#DADCE0] px-3 py-2 text-sm font-mono"
               />
             </div>
+
+            <div>
+              <label className="block text-sm font-medium text-[#3C4043] mb-1">Examination Status</label>
+              <select
+                value={examStatus}
+                onChange={(e) => setExamStatus(e.target.value as ExamStatus)}
+                className="fg-touch-target w-full rounded-lg border border-[#DADCE0] px-3 py-2 text-sm bg-white"
+              >
+                <option value="draft">Draft</option>
+                <option value="published">Published</option>
+                <option value="active">Active</option>
+                <option value="paused">Paused</option>
+                <option value="admission_closed">Admission Closed</option>
+                <option value="closed">Closed</option>
+                <option value="archived">Archived</option>
+              </select>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-2">
@@ -672,7 +700,7 @@ export function ExamManagementModule({
                         <Send className="h-3.5 w-3.5" /> Publish
                       </button>
                     )}
-                    {['published', 'paused'].includes(exam.status) && (
+                    {exam.status !== 'active' && (
                       <button
                         type="button"
                         onClick={() => updateExamStatus(exam, 'active')}
