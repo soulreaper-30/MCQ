@@ -155,7 +155,7 @@ CREATE OR REPLACE FUNCTION public.admin_admit_registration(p_registration_id UUI
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, extensions
 AS $$
 DECLARE
   v_reg RECORD;

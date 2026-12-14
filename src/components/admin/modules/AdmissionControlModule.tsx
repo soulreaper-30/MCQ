@@ -26,6 +26,14 @@ interface AdmissionControlProps {
   onRefresh: () => Promise<void>;
 }
 
+function getErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof Error) return err.message;
+  if (typeof err === 'object' && err !== null && 'message' in err) {
+    return String((err as { message: unknown }).message);
+  }
+  return fallback;
+}
+
 async function notifyWaitingRoomChannel(registrationId: string, examId: string, status: AdmissionStatus) {
   try {
     const ch1 = supabase.channel(`waiting:${registrationId}`);
@@ -83,7 +91,7 @@ export function AdmissionControlModule({
       setBanner({ type: 'success', text: `Admitted ${reg.student_name} (${reg.registration_number}).` });
       await onRefresh();
     } catch (err) {
-      setBanner({ type: 'error', text: err instanceof Error ? err.message : 'Admission failed' });
+      setBanner({ type: 'error', text: getErrorMessage(err, 'Admission failed') });
     } finally {
       setBusyId(null);
     }
@@ -102,7 +110,7 @@ export function AdmissionControlModule({
       setBanner({ type: 'success', text: `Rejected ${reg.student_name}.` });
       await onRefresh();
     } catch (err) {
-      setBanner({ type: 'error', text: err instanceof Error ? err.message : 'Rejection failed' });
+      setBanner({ type: 'error', text: getErrorMessage(err, 'Rejection failed') });
     } finally {
       setBusyId(null);
     }
@@ -118,7 +126,7 @@ export function AdmissionControlModule({
       setBanner({ type: 'success', text: `Revoked unused admission for ${reg.registration_number}.` });
       await onRefresh();
     } catch (err) {
-      setBanner({ type: 'error', text: err instanceof Error ? err.message : 'Revocation failed' });
+      setBanner({ type: 'error', text: getErrorMessage(err, 'Revocation failed') });
     } finally {
       setBusyId(null);
     }
@@ -138,7 +146,7 @@ export function AdmissionControlModule({
       setBanner({ type: 'success', text: `Admitted ${count ?? 0} verified waiting student(s).` });
       await onRefresh();
     } catch (err) {
-      setBanner({ type: 'error', text: err instanceof Error ? err.message : 'Bulk admission failed' });
+      setBanner({ type: 'error', text: getErrorMessage(err, 'Bulk admission failed') });
     } finally {
       setBulkBusy(false);
     }
@@ -153,7 +161,7 @@ export function AdmissionControlModule({
       setBanner({ type: 'success', text: 'Admissions closed for this examination.' });
       await onRefresh();
     } catch (err) {
-      setBanner({ type: 'error', text: err instanceof Error ? err.message : 'Failed to close admission' });
+      setBanner({ type: 'error', text: getErrorMessage(err, 'Failed to close admission') });
     } finally {
       setBulkBusy(false);
     }
